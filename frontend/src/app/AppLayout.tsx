@@ -17,7 +17,7 @@ export function AppLayout() {
       </a>
       <header className="border-b border-line bg-surface">
         <div className="mx-auto flex h-14 w-full max-w-5xl items-center justify-between gap-4 px-4 sm:px-6">
-          <div className="flex items-center gap-6">
+          <div className="flex items-center gap-4 sm:gap-6">
             <Link to="/" className="font-display text-lg font-bold tracking-tight text-ink">
               Helpdesk
             </Link>
@@ -32,8 +32,9 @@ export function AppLayout() {
           </div>
           {/* No navigation here: RequireAuth sees the session end and sends the user to the login page. */}
           {user && (
-            <div className="flex items-center gap-3">
-              <span className="truncate text-sm text-muted">{user.name}</span>
+            <div className="flex min-w-0 items-center gap-3">
+              {/* Below 360 px there is little room for the name, so it stays for screen readers alone. */}
+              <span className="truncate text-sm text-muted max-[360px]:sr-only">{user.name}</span>
               <Button variant="secondary" onClick={() => void manager.logout()}>
                 Sign out
               </Button>

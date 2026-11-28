@@ -20,7 +20,7 @@ export function StatusBadge({ status, className }: StatusBadgeProps) {
     <span
       data-status={status}
       className={cx(
-        'inline-flex items-center rounded-tag border border-current/25 px-1.5 py-0.5 text-xs font-semibold tracking-wider uppercase',
+        'inline-flex items-center rounded-tag border border-current/25 px-1.5 py-0.5 text-xs font-semibold tracking-wider whitespace-nowrap uppercase',
         STATUS_CLASSES[status],
         className,
       )}

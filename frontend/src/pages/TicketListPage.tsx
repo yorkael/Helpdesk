@@ -154,7 +154,14 @@ function TicketResults({
     ) : (
       <EmptyState
         title="This page has no tickets."
-        action={<Link to={{ search: writeTicketListParams({ ...params, page: 1 }).toString() }}>Go to the first page</Link>}
+        action={
+          <Link
+            to={{ search: writeTicketListParams({ ...params, page: 1 }).toString() }}
+            className="font-semibold text-primary underline underline-offset-4"
+          >
+            Go to the first page
+          </Link>
+        }
       />
     )
   }
@@ -165,7 +172,7 @@ function TicketResults({
       {/* Its own horizontal scroll, so a narrow screen never scrolls the whole page sideways. */}
       <div aria-busy={busy || undefined} className="overflow-x-auto rounded-card border border-line bg-surface">
         <table className="w-full text-left text-sm">
-          <thead className="border-b border-line text-xs tracking-wider text-muted uppercase">
+          <thead className="border-b border-line text-xs tracking-wider whitespace-nowrap text-muted uppercase">
             <tr>
               <th scope="col" className="px-4 py-3 font-semibold">Title</th>
               <th scope="col" className="px-4 py-3 font-semibold">Status</th>
