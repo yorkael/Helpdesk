@@ -283,7 +283,36 @@ Known limitations:
 - **The user on screen comes from the access token.** `/me` answers with the token's claims, not with the database, so a change of role or name shows up only after the next refresh, up to 15 minutes later.
 - **The access token outlives Sign out.** Sign out revokes the refresh token; the access token is forgotten by the tab but stays valid until it expires, up to 15 minutes later.
 - **XSS.** A script injected into the page could read the refresh token from `localStorage`. This risk is accepted for v1. Moving the refresh token to an `httpOnly` cookie is tracked in [#44](https://github.com/yorkael/Helpdesk/issues/44), and a Content Security Policy arrives with the deployment ([#14](https://github.com/yorkael/Helpdesk/issues/14)).
-- **No staff-only page yet.** `RequireRole` and the forbidden page are tested, but no route uses them until the staff screens arrive, so a client receiving the forbidden page has not been checked in the running app.
+- **The forbidden page.** `/tickets` is the first staff-only route: a client who opens it gets the forbidden page and keeps the session.
+
+## Ticket list
+
+The first screen of the app, at `/tickets`, for admins and agents. Signing in sends staff there; clients land on the home page.
+
+- **The address is the state.** The page, the filters and the search live in the query string, so a reload, a shared link and Back show the same list. A value the API would reject is dropped, and the address is rewritten to match without a new history entry.
+- **Filters.** Everyone can filter by status, priority and category. An admin can also filter by any active agent. An agent only gets "Assigned to me": an address that names another agent is treated as no assignee filter, because the API would answer an empty list. The search is sent with Enter or the Search button, not while typing, and surrounding spaces are trimmed. Every change goes back to the first page. A line such as "Filtered by status Open, assigned to me" names the active filters, next to a Clear filters button.
+- **Pages** hold 20 tickets, newest first. The Previous page and Next page links keep the filters, and a page change moves the focus to the results heading.
+- **Loading.** The first page shows a skeleton only after 250 ms, so a fast answer never flashes one. On a page or filter change, the previous rows stay on screen, marked busy, until the new ones arrive.
+- **Errors.** A failed list shows "Couldn't load tickets." with a Retry button in place of the rows, and the rest of the page keeps working. If the categories or the agents fail to load, their select says so and keeps any id from the address as a "Selected category" or "Selected agent" option. The API lets every signed-in role list tickets, so it never answers `403` here today: the inline permission message is defensive and only covered by tests.
+- **Retries.** A query is retried up to three times after a server or network error, with the library's default waits of 1, 2 and 4 seconds. With the API stopped, the proxy answers `502` after about 4 seconds, so the error appears about 23 seconds after the first request.
+
+Verified by hand against the full stack in an isolated compose project, with access tokens shortened to 1 minute:
+
+- The admin, agent and client views, Sign out, and a session ended in another tab.
+- A client opening `/tickets`: the forbidden page ("You don't have access to this page"), with the session still open. The browser sent only the refresh and `/me`, and no request for tickets or categories.
+- An expired access token: the three queries got `401` and each tab made a single refresh. Every refresh in the browsers' network logs matched one token rotation in the database. With two tabs, the Web Lock serialized the refreshes and the second tab rotated the token the first one had just stored, without any reuse.
+- The API stopped: the list showed the inline error with Retry, and the category and agent selects showed their notices. Once the API was back (healthy 10.8 seconds after starting it), the list recovered without a reload.
+- The keyboard: the tab order, Enter in the search field and the arrow keys in the Status select. The page structure: the header, the `Main` navigation, the main region, the `h1`, the search form and the `h2`.
+- The layout at 375 and 320 px wide, including the header and the status chips.
+- On a filter change, the previous rows stayed on screen without a skeleton. The skeleton itself was not captured on screen; both cases are covered by tests.
+
+Known limitations:
+
+- **No list for clients yet.** A client has no "My tickets" screen: they land on the home page, and `/tickets` gives them the forbidden page.
+- **Dates follow the browser.** The Created column is formatted with the browser's language and region, so the same ticket can read differently in two browsers.
+- **A lost refresh answer signs the user out everywhere.** With 15 seconds of network throttling, a refresh reached the API and rotated the token, but the browser gave up at its 15-second timeout and kept the old token. The next attempt presented it, and the API revoked every session of the user, including two unrelated ones ([#43](https://github.com/yorkael/Helpdesk/issues/43); see [Session handling](#session-handling)).
+- **A stale summary during an error.** When a reload of a list that had loaded fails, the summary keeps showing the last good result ("Showing 1–2 of 2 tickets") next to the error, and the error itself is not announced. Left for the accessibility pass.
+- **An empty result is not announced.** With no tickets, the summary is empty and "No tickets to show." is a plain heading outside any live region, so a screen reader hears nothing. Left for the accessibility pass.
 
 ## Continuous integration
 
