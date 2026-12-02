@@ -4,6 +4,7 @@ import { Link, useSearchParams } from 'react-router'
 import { useApiClient, useSessionState } from '../app/session/sessionContext'
 import { ApiError } from '../lib/api/ApiError'
 import type { CurrentUser } from '../lib/auth/types'
+import { formatDate } from '../lib/dates'
 import { isTicketPriority, isTicketStatus } from '../lib/ticket'
 import {
   readTicketListParams,
@@ -22,8 +23,6 @@ import { StatusBadge } from '../ui/StatusBadge'
 import { TicketFilters } from './TicketFilters'
 
 const SKELETON_ROWS = 5
-
-const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
 
 // The address is the only state of the list, so a reload, a shared link and Back all show the same page.
 export function TicketListPage() {
@@ -197,7 +196,7 @@ function TicketResults({
                 <td className="hidden px-4 py-3 text-ink lg:table-cell">{ticket.createdByName}</td>
                 <td className="hidden px-4 py-3 text-ink md:table-cell">{ticket.assignedToName ?? 'Unassigned'}</td>
                 <td className="hidden px-4 py-3 whitespace-nowrap text-muted sm:table-cell">
-                  <time dateTime={ticket.createdAt}>{dateFormat.format(new Date(ticket.createdAt))}</time>
+                  <time dateTime={ticket.createdAt}>{formatDate(ticket.createdAt)}</time>
                 </td>
               </tr>
             ))}

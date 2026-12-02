@@ -1,4 +1,5 @@
 import { TICKET_PRIORITIES, TICKET_STATUSES, type TicketPriority, type TicketStatus } from '../ticket'
+import { isGuid } from './guid'
 
 /** Fixed: nothing asks to change it, so it stays out of the address. */
 export const TICKET_PAGE_SIZE = 20
@@ -7,7 +8,6 @@ export const TICKET_PAGE_SIZE = 20
 const SEARCH_MAX_LENGTH = 200
 // The API skips (page - 1) * pageSize rows as a 32-bit int and answers 400 for a page past that.
 const MAX_PAGE = Math.floor(2_147_483_647 / TICKET_PAGE_SIZE) + 1
-const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export interface TicketListParams {
   page: number
@@ -70,7 +70,7 @@ function readName<T extends string>(allowed: readonly T[], value: string | null)
 }
 
 function readGuid(value: string | null): string | null {
-  return value !== null && GUID.test(value) ? value : null
+  return value !== null && isGuid(value) ? value : null
 }
 
 // Trimmed as the API trims it, and measured after trimming because the trimmed value is what is sent.
