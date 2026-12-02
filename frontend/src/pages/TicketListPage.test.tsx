@@ -7,7 +7,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionContext } from '../app/session/sessionContext'
 import { ApiError } from '../lib/api/ApiError'
 import type { PagedResponse, TicketListItem } from '../lib/tickets/types'
-import type { TicketListParams } from '../lib/tickets/listParams'
+import {
+  readTicketListParams,
+  ticketListPath,
+  writeTicketListParams,
+  type TicketListParams,
+} from '../lib/tickets/listParams'
 import { createFakeSession, userWithRole } from '../test/fakeSession'
 import { TicketFilters } from './TicketFilters'
 import { TicketListPage } from './TicketListPage'
@@ -45,6 +50,15 @@ function pageOf(items: TicketListItem[], page = 1, totalCount = items.length): P
 
 const tickets = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, index) => ticket(from + index))
 
+// Expected addresses and requests are built with the address functions: listParams.test checks how params are
+// read and written, and this file checks only what the page does with them.
+const paramsAt = (search: string) => readTicketListParams(new URLSearchParams(search))
+
+function searchOf(params: TicketListParams): string {
+  const query = writeTicketListParams(params).toString()
+  return query === '' ? '' : `?${query}`
+}
+
 // A component test: the API client is the fake session's, and nothing retries, so an error shows at once.
 function renderListAt(path: string, answer: (request: FakeRequest) => void, viewer = userWithRole('Agent')) {
   const fake = createFakeSession('authenticated', viewer)
@@ -76,7 +90,7 @@ describe('TicketListPage', () => {
 
     await vi.waitFor(() => expect(fake.request).toHaveBeenCalled())
 
-    expect(fake.request.mock.calls.map(([path]) => path)).toEqual(['/api/tickets?page=2&status=Open&pageSize=20'])
+    expect(fake.request.mock.calls.map(([path]) => path)).toEqual([ticketListPath(paramsAt('?page=2&status=Open'))])
   })
 
   it("shows each ticket's title, status, priority, category, creator, assignee and creation date", async () => {
@@ -153,9 +167,13 @@ describe('TicketListPage', () => {
   })
 
   it('offers the first page, with the same filters, past the last page', async () => {
-    renderListAt('/tickets?page=99&priority=High', (request) => request.mockResolvedValue(pageOf([], 99, 26)))
+    const address = '?page=99&priority=High'
+    renderListAt(`/tickets${address}`, (request) => request.mockResolvedValue(pageOf([], 99, 26)))
 
-    expect(await screen.findByRole('link', { name: 'Go to the first page' })).toHaveAttribute('href', '/tickets?priority=High')
+    expect(await screen.findByRole('link', { name: 'Go to the first page' })).toHaveAttribute(
+      'href',
+      `/tickets${searchOf({ ...paramsAt(address), page: 1 })}`,
+    )
   })
 
   it('lets the user try again after an error', async () => {
@@ -177,7 +195,8 @@ describe('TicketListPage', () => {
   })
 
   it('links to the previous and the next page, keeping the filters', async () => {
-    renderListAt('/tickets?page=2&status=Open', (request) => request.mockResolvedValue(pageOf(tickets(21, 40), 2, 50)))
+    const address = '?page=2&status=Open'
+    renderListAt(`/tickets${address}`, (request) => request.mockResolvedValue(pageOf(tickets(21, 40), 2, 50)))
 
     const pages = await screen.findByRole('navigation', { name: 'Pages' })
 
@@ -185,7 +204,11 @@ describe('TicketListPage', () => {
       previous: within(pages).getByRole('link', { name: 'Previous page' }).getAttribute('href'),
       next: within(pages).getByRole('link', { name: 'Next page' }).getAttribute('href'),
       position: within(pages).getByText(/^Page /).textContent,
-    }).toEqual({ previous: '/tickets?status=Open', next: '/tickets?page=3&status=Open', position: 'Page 2 of 3' })
+    }).toEqual({
+      previous: `/tickets${searchOf({ ...paramsAt(address), page: 1 })}`,
+      next: `/tickets${searchOf({ ...paramsAt(address), page: 3 })}`,
+      position: 'Page 2 of 3',
+    })
   })
 
   it('keeps the rows of the page it leaves, marked busy, until the next one arrives', async () => {
@@ -209,14 +232,16 @@ describe('TicketListPage', () => {
   })
 
   it('rewrites an address it cannot use, without a new history entry', async () => {
-    const { router } = renderListAt('/tickets?page=abc&status=open&search=%20jam%20', (request) =>
-      request.mockResolvedValue(pageOf([ticket(1)])),
-    )
+    const address = '?page=abc&status=open&search=%20jam%20'
+    const normalized = searchOf(paramsAt(address))
+    // Without this, an address already normalized would pass even if the page never rewrote it.
+    expect(normalized).not.toBe(address)
+    const { router } = renderListAt(`/tickets${address}`, (request) => request.mockResolvedValue(pageOf([ticket(1)])))
 
     await screen.findByText('Ticket 1')
 
     expect({ search: router.state.location.search, action: router.state.historyAction }).toEqual({
-      search: '?search=jam',
+      search: normalized,
       action: 'REPLACE',
     })
   })
@@ -228,7 +253,7 @@ describe('TicketListPage', () => {
 
     act(() => lastFiltersProps().onChange(chosen))
 
-    expect(router.state.location.search).toBe('?status=Open&search=jam')
+    expect(router.state.location.search).toBe(searchOf(chosen))
     expect(router.state.historyAction).toBe('PUSH')
   })
 
@@ -245,8 +270,8 @@ describe('TicketListPage', () => {
 
     await vi.waitFor(() => expect(fake.request).toHaveBeenCalledTimes(2))
     expect(fake.request.mock.calls.map(([path]) => path)).toEqual([
-      '/api/tickets?pageSize=20',
-      `/api/tickets?assignedToId=${agent.id}&pageSize=20`,
+      ticketListPath({ ...paramsAt(`?assignedToId=${OTHER_AGENT_ID}`), assignedToId: null }),
+      ticketListPath(paramsAt(`?assignedToId=${agent.id}`)),
     ])
   })
 
@@ -260,6 +285,6 @@ describe('TicketListPage', () => {
 
     await screen.findByText('Ticket 1')
 
-    expect(fake.request.mock.calls.map(([path]) => path)).toEqual([`/api/tickets?assignedToId=${OTHER_AGENT_ID}&pageSize=20`])
+    expect(fake.request.mock.calls.map(([path]) => path)).toEqual([ticketListPath(paramsAt(`?assignedToId=${OTHER_AGENT_ID}`))])
   })
 })
