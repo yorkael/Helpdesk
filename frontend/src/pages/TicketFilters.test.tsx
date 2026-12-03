@@ -111,6 +111,12 @@ describe('TicketFilters', () => {
     expect(lastChange(onChange).assignedToId).toBe(AGENT.id)
   })
 
+  it('shows "Assigned to me" checked when the address has the agent\'s own id', () => {
+    renderFilters(AGENT, { ...NO_FILTERS, assignedToId: AGENT.id })
+
+    expect(screen.getByRole('checkbox', { name: 'Assigned to me' })).toBeChecked()
+  })
+
   it('lets an admin choose any agent, with no choice for unassigned tickets', async () => {
     const { onChange, user } = renderFilters(ADMIN)
     const assignee = screen.getByLabelText('Assigned to')

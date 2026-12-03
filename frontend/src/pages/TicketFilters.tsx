@@ -12,6 +12,7 @@ import {
 } from '../lib/ticket'
 import type { TicketListParams } from '../lib/tickets/listParams'
 import { Button } from '../ui/Button'
+import { Checkbox } from '../ui/Checkbox'
 import { Field, Input, Select } from '../ui/Field'
 
 // GET /api/categories and GET /api/agents (CategoryResponse and AgentResponse in Helpdesk.Application).
@@ -118,15 +119,14 @@ export function TicketFilters({ params, viewer, onChange }: TicketFiltersProps) 
             </Select>
           </Field>
         ) : (
-          <label className="flex items-center gap-2 self-end text-sm font-semibold text-ink sm:h-10">
-            <input
-              type="checkbox"
+          // From sm up, centered on the 40 px selects beside it.
+          <div className="flex items-center self-end sm:h-10">
+            <Checkbox
+              label="Assigned to me"
               checked={params.assignedToId === viewer.id}
               onChange={(event) => apply({ assignedToId: event.target.checked ? viewer.id : null })}
-              className="size-4"
             />
-            Assigned to me
-          </label>
+          </div>
         )}
       </div>
       {active.length > 0 && (
