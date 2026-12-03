@@ -42,6 +42,15 @@ describe('Gallery', { timeout: SLOW_TEST_TIMEOUT_MS }, () => {
     expect(screen.getByRole('textbox', { name: 'Title' })).toHaveAccessibleDescription('Enter a title.')
   })
 
+  it('shows a checkbox unchecked, checked and with a hint', () => {
+    render(<Gallery />)
+    const checkboxes = within(section('Checkbox'))
+
+    // How the hint describes the box is Checkbox.test's; here only that the gallery shows each state.
+    expect(checkboxes.getAllByRole<HTMLInputElement>('checkbox').map((box) => box.checked)).toEqual([false, true, true])
+    expect(checkboxes.getByText('Only staff can see it.')).toBeInTheDocument()
+  })
+
   it('shows a button per variant and a loading button', () => {
     render(<Gallery />)
     const buttons = within(section('Button'))

@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { TICKET_PRIORITIES, TICKET_STATUSES } from '../lib/ticket'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
+import { Checkbox } from '../ui/Checkbox'
 import { EmptyState } from '../ui/EmptyState'
 import { Field, Input } from '../ui/Field'
 import { PriorityIndicator } from '../ui/PriorityIndicator'
@@ -48,6 +49,12 @@ export function Gallery() {
         <Field label="Title" error="Enter a title." className="w-72">
           <Input />
         </Field>
+      </GallerySection>
+
+      <GallerySection title="Checkbox">
+        <Checkbox label="Assigned to me" />
+        <Checkbox label="Assigned to me" defaultChecked />
+        <Checkbox label="Internal note" hint="Only staff can see it." defaultChecked className="w-72" />
       </GallerySection>
 
       <GallerySection title="Button">
