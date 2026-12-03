@@ -72,7 +72,7 @@ describe('TicketFilters', () => {
     const { onChange, user } = renderFilters(AGENT)
     const category = screen.getByLabelText('Category')
 
-    await screen.findByRole('option', { name: 'Billing' })
+    await within(category).findByRole('option', { name: 'Billing' })
     await user.selectOptions(category, 'Billing')
 
     expect({ options: optionsOf(category), chosen: lastChange(onChange).categoryId }).toEqual({
@@ -121,7 +121,7 @@ describe('TicketFilters', () => {
     const { onChange, user } = renderFilters(ADMIN)
     const assignee = screen.getByLabelText('Assigned to')
 
-    await screen.findByRole('option', { name: 'Bruno Agent' })
+    await within(assignee).findByRole('option', { name: 'Bruno Agent' })
     await user.selectOptions(assignee, 'Bruno Agent')
 
     expect({ options: optionsOf(assignee), chosen: lastChange(onChange).assignedToId }).toEqual({
