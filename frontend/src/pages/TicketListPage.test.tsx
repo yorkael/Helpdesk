@@ -13,6 +13,7 @@ import {
   writeTicketListParams,
   type TicketListParams,
 } from '../lib/tickets/listParams'
+import { ticketLink } from '../lib/tickets/paths'
 import { createFakeSession, userWithRole } from '../test/fakeSession'
 import { TicketFilters } from './TicketFilters'
 import { TicketListPage } from './TicketListPage'
@@ -65,7 +66,14 @@ function renderListAt(path: string, answer: (request: FakeRequest) => void, view
   // Set before the first render, which already sends the request.
   answer(fake.request)
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const router = createMemoryRouter([{ path: '/tickets', Component: TicketListPage }], { initialEntries: [path] })
+  const router = createMemoryRouter(
+    [
+      { path: '/tickets', Component: TicketListPage },
+      // Only where a title leads: the ticket page itself is TicketDetailPage.test's.
+      { path: '/tickets/:ticketId', Component: () => <h1>Ticket page</h1> },
+    ],
+    { initialEntries: [path] },
+  )
   render(
     <QueryClientProvider client={queryClient}>
       <SessionContext value={fake.session}>
@@ -208,6 +216,19 @@ describe('TicketListPage', () => {
       previous: `/tickets${searchOf({ ...paramsAt(address), page: 1 })}`,
       next: `/tickets${searchOf({ ...paramsAt(address), page: 3 })}`,
       position: 'Page 2 of 3',
+    })
+  })
+
+  it("links each title to its ticket, with the list's query in state", async () => {
+    const user = userEvent.setup()
+    const address = '?page=2&status=Open'
+    const { router } = renderListAt(`/tickets${address}`, (request) => request.mockResolvedValueOnce(pageOf(tickets(21, 22), 2, 26)))
+
+    await user.click(await screen.findByRole('link', { name: 'Ticket 21' }))
+
+    expect({ pathname: router.state.location.pathname, state: router.state.location.state }).toEqual({
+      pathname: ticketLink(ticket(21).id),
+      state: { listSearch: writeTicketListParams(paramsAt(address)).toString() },
     })
   })
 

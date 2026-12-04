@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { readTicketListParams, writeTicketListParams } from './listParams'
-import { listLinkFrom, ticketPath } from './paths'
+import { listLinkFrom, ticketLink, ticketPath } from './paths'
 
 // The list's own rules decide what the link keeps, so a change in them (listParams.test's job) cannot fail these
 // tests too.
@@ -12,6 +12,12 @@ function listAt(search: string): string {
 describe('ticketPath', () => {
   it("gives the API's address for one ticket", () => {
     expect(ticketPath('00000000-0000-4000-8000-000000000001')).toBe('/api/tickets/00000000-0000-4000-8000-000000000001')
+  })
+})
+
+describe('ticketLink', () => {
+  it("gives the app's address for one ticket's page", () => {
+    expect(ticketLink('00000000-0000-4000-8000-000000000001')).toBe('/tickets/00000000-0000-4000-8000-000000000001')
   })
 })
 

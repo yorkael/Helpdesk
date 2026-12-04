@@ -6,6 +6,11 @@ export function ticketPath(ticketId: string): string {
   return `/api/tickets/${ticketId}`
 }
 
+/** The app's address for one ticket's page. */
+export function ticketLink(ticketId: string): string {
+  return `/tickets/${ticketId}`
+}
+
 export interface BackLink {
   to: string
   label: string

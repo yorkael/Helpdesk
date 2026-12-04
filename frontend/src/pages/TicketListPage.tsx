@@ -13,6 +13,7 @@ import {
   writeTicketListParams,
   type TicketListParams,
 } from '../lib/tickets/listParams'
+import { ticketLink } from '../lib/tickets/paths'
 import type { PagedResponse, TicketListItem } from '../lib/tickets/types'
 import { useDelayedFlag } from '../lib/useDelayedFlag'
 import { Button } from '../ui/Button'
@@ -82,7 +83,7 @@ export function TicketListPage() {
         ) : tickets.isError ? (
           <TicketListError error={tickets.error} retrying={tickets.isFetching} onRetry={() => void tickets.refetch()} />
         ) : (
-          <TicketResults response={tickets.data} params={params} busy={tickets.isPlaceholderData} />
+          <TicketResults response={tickets.data} params={params} listSearch={normalized} busy={tickets.isPlaceholderData} />
         )}
       </section>
     </div>
@@ -141,10 +142,12 @@ function TicketListError({ error, retrying, onRetry }: { error: Error; retrying:
 function TicketResults({
   response,
   params,
+  listSearch,
   busy,
 }: {
   response: PagedResponse<TicketListItem>
   params: TicketListParams
+  listSearch: string
   busy: boolean
 }) {
   if (response.items.length === 0) {
@@ -185,7 +188,16 @@ function TicketResults({
           <tbody>
             {response.items.map((ticket) => (
               <tr key={ticket.id} className="border-b border-line last:border-b-0">
-                <td className="px-4 py-3 font-medium text-ink">{ticket.title}</td>
+                <td className="px-4 py-3 font-medium">
+                  {/* The query the rows came from, so the ticket page links back to this same list. */}
+                  <Link
+                    to={ticketLink(ticket.id)}
+                    state={{ listSearch }}
+                    className="text-primary underline underline-offset-4"
+                  >
+                    {ticket.title}
+                  </Link>
+                </td>
                 <td className="px-4 py-3">
                   {isTicketStatus(ticket.status) ? <StatusBadge status={ticket.status} /> : ticket.status}
                 </td>
