@@ -106,9 +106,10 @@ describe('routes', () => {
 
   it('lets any signed-in user open a ticket, outside the staff guard', async () => {
     const fake = createFakeSession('authenticated', userWithRole('Client'))
-    // The one request gets the ticket, whatever its path: which path the page asks for is TicketDetailPage.test's,
-    // and this test only checks where the route sits.
-    fake.request.mockResolvedValueOnce(TICKET)
+    // The first request gets the ticket and the second, sent once it shows, the comments, whatever their paths:
+    // which paths the page asks for is TicketDetailPage.test's and TicketComments.test's, and this test only checks
+    // where the route sits.
+    fake.request.mockResolvedValueOnce(TICKET).mockResolvedValueOnce([])
     renderAt(`/tickets/${TICKET_ID}`, fake.session)
 
     expect(await screen.findByRole('heading', { level: 1, name: TICKET.title })).toBeInTheDocument()
@@ -118,7 +119,8 @@ describe('routes', () => {
   // The ticket page reads the user without a null check: RequireAuth must take it off screen when the session ends.
   it('ends the session on a ticket page and sends the user to sign in', async () => {
     const fake = createFakeSession('authenticated', userWithRole('Agent'))
-    fake.request.mockResolvedValueOnce(TICKET)
+    // The ticket, then its comments, as in the test above.
+    fake.request.mockResolvedValueOnce(TICKET).mockResolvedValueOnce([])
     renderAt(`/tickets/${TICKET_ID}`, fake.session)
     await screen.findByRole('heading', { level: 1, name: TICKET.title })
 

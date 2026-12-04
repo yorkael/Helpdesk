@@ -21,6 +21,19 @@ export interface TicketDetail extends TicketListItem {
   description: string
 }
 
+// GET /api/tickets/{id}/comments (CommentResponse in Helpdesk.Application), a list oldest first. A client only
+// gets public comments: the API leaves the internal ones out.
+export interface TicketComment {
+  id: string
+  ticketId: string
+  authorId: string
+  authorName: string
+  content: string
+  isInternal: boolean
+  /** ISO 8601, in UTC. */
+  createdAt: string
+}
+
 export interface PagedResponse<T> {
   items: T[]
   page: number

@@ -14,6 +14,7 @@ import { EmptyState } from '../ui/EmptyState'
 import { PriorityIndicator } from '../ui/PriorityIndicator'
 import { LoadingRegion, Skeleton } from '../ui/Skeleton'
 import { StatusBadge } from '../ui/StatusBadge'
+import { TicketComments } from './TicketComments'
 
 // Open to every signed-in role: the API answers 404 for a ticket the user may not see, the same as for one that
 // does not exist, so the page cannot tell the two apart and does not try.
@@ -109,6 +110,7 @@ function TicketView({ ticket, heading }: { ticket: TicketDetail; heading: RefObj
         {/* The API keeps the line breaks the author typed. */}
         <p className="break-words whitespace-pre-wrap text-ink">{ticket.description}</p>
       </section>
+      <TicketComments ticketId={ticket.id} />
     </>
   )
 }

@@ -8,3 +8,11 @@ export function createDateFormat(locale?: string, timeZone?: string): (iso: stri
 }
 
 export const formatDate = createDateFormat()
+
+/** A date and its time of day, with the same parameters as createDateFormat. */
+export function createDateTimeFormat(locale?: string, timeZone?: string): (iso: string) => string {
+  const format = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone })
+  return (iso) => format.format(new Date(iso))
+}
+
+export const formatDateTime = createDateTimeFormat()

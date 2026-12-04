@@ -6,6 +6,11 @@ export function ticketPath(ticketId: string): string {
   return `/api/tickets/${ticketId}`
 }
 
+/** The API's address for one ticket's comments. */
+export function commentsPath(ticketId: string): string {
+  return `/api/tickets/${ticketId}/comments`
+}
+
 /** The app's address for one ticket's page. */
 export function ticketLink(ticketId: string): string {
   return `/tickets/${ticketId}`

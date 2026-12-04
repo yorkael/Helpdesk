@@ -3,7 +3,7 @@ import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, type InitialEntry } from 'react-router'
 import { RouterProvider } from 'react-router/dom'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SessionContext } from '../app/session/sessionContext'
 import { ApiError } from '../lib/api/ApiError'
 import type { CurrentUser } from '../lib/auth/types'
@@ -11,7 +11,12 @@ import { listLinkFrom, ticketPath } from '../lib/tickets/paths'
 import type { TicketDetail } from '../lib/tickets/types'
 import { LOADING_INDICATOR_DELAY_MS } from '../lib/useDelayedFlag'
 import { createFakeSession, userWithRole } from '../test/fakeSession'
+import { TicketComments } from './TicketComments'
 import { TicketDetailPage } from './TicketDetailPage'
+
+// The comments are TicketComments.test's: replaced here, they send no request of their own, and this file only
+// checks that the page mounts them for its ticket.
+vi.mock('./TicketComments', () => ({ TicketComments: vi.fn<typeof TicketComments>(() => <p>Comments</p>) }))
 
 const TICKET_ID = '00000000-0000-4000-8000-000000000001'
 
@@ -60,6 +65,11 @@ function detailsOf(list: HTMLElement): Record<string, string | null> {
 }
 
 describe('TicketDetailPage', () => {
+  beforeEach(() => {
+    // So a test reads only its own render's calls.
+    vi.mocked(TicketComments).mockClear()
+  })
+
   afterEach(() => {
     vi.useRealTimers()
   })
@@ -88,6 +98,14 @@ describe('TicketDetailPage', () => {
     // The date is checked by its machine-readable value; the text depends on the locale and the time zone.
     expect(screen.getByRole('time')).toHaveAttribute('dateTime', '2026-11-16T22:00:54.037244+00:00')
     expect(screen.getByRole('region', { name: 'Description' })).toHaveTextContent('It shows a paper jam. The tray is empty.')
+  })
+
+  it("shows the ticket's comments, for this ticket", async () => {
+    renderDetailAt(`/tickets/${TICKET_ID}`, (request) => request.mockResolvedValueOnce(ticket()))
+
+    await ticketHeading()
+
+    expect(vi.mocked(TicketComments).mock.lastCall![0]).toEqual({ ticketId: TICKET_ID })
   })
 
   it('shows an unassigned ticket, and a status and priority this build does not know, as the API sent them', async () => {
