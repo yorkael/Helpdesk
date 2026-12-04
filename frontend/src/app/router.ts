@@ -2,6 +2,7 @@ import type { RouteObject } from 'react-router'
 import { HomePage } from '../pages/HomePage'
 import { LoginPage } from '../pages/LoginPage'
 import { NotFoundPage } from '../pages/NotFoundPage'
+import { TicketDetailPage } from '../pages/TicketDetailPage'
 import { TicketListPage } from '../pages/TicketListPage'
 import { AppLayout } from './AppLayout'
 import { RedirectIfAuthenticated } from './guards/RedirectIfAuthenticated'
@@ -26,8 +27,10 @@ export const routes: RouteObject[] = [
         Component: RequireAuth,
         children: [
           { index: true, Component: HomePage },
-          // Exactly /tickets: /tickets/42 still falls through to the not found page until the detail exists.
+          // Exactly /tickets and /tickets/<id>: a deeper path such as /tickets/<id>/x falls through to not found.
           { Component: RequireStaff, children: [{ path: 'tickets', Component: TicketListPage }] },
+          // Outside the staff guard: a client reads their own tickets, and the API decides which ones.
+          { path: 'tickets/:ticketId', Component: TicketDetailPage },
           { path: '*', Component: NotFoundPage },
         ],
       },

@@ -9,6 +9,7 @@ import { ANA_CREDENTIALS, createFakeAuthServer, type FakeAuthServer } from '../t
 import { createFakeSession, userWithRole } from '../test/fakeSession'
 import { renderWithSession } from '../test/renderWithSession'
 import { REFRESH_TOKEN_KEY } from '../lib/auth/refreshTokenStorage'
+import type { TicketDetail } from '../lib/tickets/types'
 import { createRestoredTab, createTab } from '../test/sessionTab'
 import { SLOW_RENDER_WAIT_MS, SLOW_TEST_TIMEOUT_MS } from '../test/timeouts'
 import { routes } from './router'
@@ -46,6 +47,22 @@ const withApiClient = (tab: ReturnType<typeof createTab>, server: FakeAuthServer
 })
 
 const signedIn = () => createFakeSession('authenticated', userWithRole('Agent')).session
+
+const TICKET_ID = '00000000-0000-4000-8000-000000000001'
+const TICKET: TicketDetail = {
+  id: TICKET_ID,
+  title: 'Printer on floor 3 does not respond',
+  description: 'It shows a paper jam.',
+  status: 'Open',
+  priority: 'Medium',
+  categoryId: '10000000-0000-4000-8000-000000000001',
+  categoryName: 'Hardware',
+  createdById: 'user-client',
+  createdByName: 'Client User',
+  assignedToId: null,
+  assignedToName: null,
+  createdAt: '2026-11-16T22:00:54.037244+00:00',
+}
 
 function paths(list: RouteObject[]): string[] {
   return list.flatMap((route) => [...(route.path ? [route.path] : []), ...paths(route.children ?? [])])
@@ -87,8 +104,34 @@ describe('routes', () => {
     expect(within(guard).getByRole('heading', { level: 1, name: 'Tickets' })).toBeInTheDocument()
   })
 
-  it('keeps the paths under /tickets that have no page yet as not found', async () => {
-    renderAt('/tickets/42', signedIn())
+  it('lets any signed-in user open a ticket, outside the staff guard', async () => {
+    const fake = createFakeSession('authenticated', userWithRole('Client'))
+    // The one request gets the ticket, whatever its path: which path the page asks for is TicketDetailPage.test's,
+    // and this test only checks where the route sits.
+    fake.request.mockResolvedValueOnce(TICKET)
+    renderAt(`/tickets/${TICKET_ID}`, fake.session)
+
+    expect(await screen.findByRole('heading', { level: 1, name: TICKET.title })).toBeInTheDocument()
+    expect(screen.queryByTestId('staff-guard')).not.toBeInTheDocument()
+  })
+
+  // The ticket page reads the user without a null check: RequireAuth must take it off screen when the session ends.
+  it('ends the session on a ticket page and sends the user to sign in', async () => {
+    const fake = createFakeSession('authenticated', userWithRole('Agent'))
+    fake.request.mockResolvedValueOnce(TICKET)
+    renderAt(`/tickets/${TICKET_ID}`, fake.session)
+    await screen.findByRole('heading', { level: 1, name: TICKET.title })
+
+    // How the real manager ends a session: one change that takes the user with it.
+    act(() => {
+      fake.store.setState({ status: 'anonymous', user: null, endReason: 'expired' })
+    })
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Sign in' })).toBeInTheDocument()
+  })
+
+  it('keeps deeper paths under a ticket as not found', async () => {
+    renderAt(`/tickets/${TICKET_ID}/comments`, signedIn())
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Page not found' })).toBeInTheDocument()
   })

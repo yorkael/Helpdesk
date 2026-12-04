@@ -16,6 +16,11 @@ export interface TicketListItem {
   createdAt: string
 }
 
+// GET /api/tickets/{id} (TicketDetailResponse in Helpdesk.Application): the list item plus the description.
+export interface TicketDetail extends TicketListItem {
+  description: string
+}
+
 export interface PagedResponse<T> {
   items: T[]
   page: number

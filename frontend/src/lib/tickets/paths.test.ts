@@ -1,0 +1,43 @@
+import { describe, expect, it } from 'vitest'
+import { readTicketListParams, writeTicketListParams } from './listParams'
+import { listLinkFrom, ticketPath } from './paths'
+
+// The list's own rules decide what the link keeps, so a change in them (listParams.test's job) cannot fail these
+// tests too.
+function listAt(search: string): string {
+  const query = writeTicketListParams(readTicketListParams(new URLSearchParams(search))).toString()
+  return query === '' ? '/tickets' : `/tickets?${query}`
+}
+
+describe('ticketPath', () => {
+  it("gives the API's address for one ticket", () => {
+    expect(ticketPath('00000000-0000-4000-8000-000000000001')).toBe('/api/tickets/00000000-0000-4000-8000-000000000001')
+  })
+})
+
+describe('listLinkFrom', () => {
+  it('sends a client home, whatever the history state holds', () => {
+    expect(listLinkFrom({ listSearch: 'status=Open' }, 'Client')).toEqual({ to: '/', label: 'Back to home' })
+  })
+
+  it('takes staff back to the list with the filters and the page it was opened from', () => {
+    expect([listLinkFrom({ listSearch: 'page=2&status=Open' }, 'Agent'), listLinkFrom({ listSearch: 'priority=High' }, 'Admin')]).toEqual([
+      { to: listAt('page=2&status=Open'), label: 'Back to tickets' },
+      { to: listAt('priority=High'), label: 'Back to tickets' },
+    ])
+  })
+
+  it('drops from the state what the list itself would not accept', () => {
+    const search = 'status=Bogus&page=abc&assignedToId=42'
+    expect(listAt(search)).not.toBe(`/tickets?${search}`)
+
+    expect(listLinkFrom({ listSearch: search }, 'Agent').to).toBe(listAt(search))
+  })
+
+  // A string is the only state the list writes; anything else is ignored, even an object URLSearchParams would read.
+  it('takes staff to the plain list when the history state is not one the list wrote', () => {
+    const states = [null, undefined, 'status=Open', {}, { listSearch: 42 }, { listSearch: { status: 'Open' } }]
+
+    expect(states.map((state) => listLinkFrom(state, 'Agent').to)).toEqual(states.map(() => listAt('')))
+  })
+})
