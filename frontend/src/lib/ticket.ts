@@ -11,6 +11,24 @@ export const TICKET_STATUS_LABELS: Record<TicketStatus, string> = {
   Closed: 'Closed',
 }
 
+// The moves the API allows (TicketStatusTransitions in Helpdesk.Domain); it answers 409 to any other. A copy, so
+// the form offers only moves that can work: the API still decides.
+const NEXT_STATUSES: Record<TicketStatus, readonly TicketStatus[]> = {
+  Open: ['InProgress', 'Closed'],
+  InProgress: ['WaitingOnCustomer', 'Resolved'],
+  WaitingOnCustomer: ['InProgress', 'Resolved'],
+  Resolved: ['InProgress', 'Closed'],
+  Closed: [],
+}
+
+// Statuses that mean someone is working on the ticket: the API refuses them for an unassigned one.
+const NEEDS_ASSIGNEE: readonly TicketStatus[] = ['InProgress', 'WaitingOnCustomer', 'Resolved']
+
+/** The statuses a ticket can move to from this one, leaving out those that need an assignee when it has none. */
+export function nextStatuses(status: TicketStatus, assigned: boolean): TicketStatus[] {
+  return NEXT_STATUSES[status].filter((next) => assigned || !NEEDS_ASSIGNEE.includes(next))
+}
+
 export const TICKET_PRIORITIES = ['Low', 'Medium', 'High', 'Urgent'] as const
 
 export type TicketPriority = (typeof TICKET_PRIORITIES)[number]

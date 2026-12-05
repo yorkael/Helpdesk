@@ -11,6 +11,16 @@ export function commentsPath(ticketId: string): string {
   return `/api/tickets/${ticketId}/comments`
 }
 
+/** The API's address for changing one ticket's assignee. */
+export function assigneePath(ticketId: string): string {
+  return `/api/tickets/${ticketId}/assignee`
+}
+
+/** The API's address for changing one ticket's status. */
+export function statusPath(ticketId: string): string {
+  return `/api/tickets/${ticketId}/status`
+}
+
 /** The app's address for one ticket's page. */
 export function ticketLink(ticketId: string): string {
   return `/tickets/${ticketId}`
