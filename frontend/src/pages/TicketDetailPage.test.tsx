@@ -100,12 +100,21 @@ describe('TicketDetailPage', () => {
     expect(screen.getByRole('region', { name: 'Description' })).toHaveTextContent('It shows a paper jam. The tray is empty.')
   })
 
-  it("shows the ticket's comments, for this ticket", async () => {
-    renderDetailAt(`/tickets/${TICKET_ID}`, (request) => request.mockResolvedValueOnce(ticket()))
+  it("shows the ticket's comments, for this ticket and this user", async () => {
+    const viewer = userWithRole('Client')
+    renderDetailAt(`/tickets/${TICKET_ID}`, (request) => request.mockResolvedValueOnce(ticket()), viewer)
 
     await ticketHeading()
 
-    expect(vi.mocked(TicketComments).mock.lastCall![0]).toEqual({ ticketId: TICKET_ID })
+    expect(vi.mocked(TicketComments).mock.lastCall![0]).toEqual({ ticketId: TICKET_ID, closed: false, viewer })
+  })
+
+  it('tells the comments when the ticket is closed', async () => {
+    renderDetailAt(`/tickets/${TICKET_ID}`, (request) => request.mockResolvedValueOnce(ticket({ status: 'Closed' })))
+
+    await ticketHeading()
+
+    expect(vi.mocked(TicketComments).mock.lastCall![0].closed).toBe(true)
   })
 
   it('shows an unassigned ticket, and a status and priority this build does not know, as the API sent them', async () => {

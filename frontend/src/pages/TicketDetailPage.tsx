@@ -3,6 +3,7 @@ import { useEffect, useRef, type ReactNode, type RefObject } from 'react'
 import { Link, useLocation, useParams } from 'react-router'
 import { useApiClient, useSessionState } from '../app/session/sessionContext'
 import { ApiError } from '../lib/api/ApiError'
+import type { CurrentUser } from '../lib/auth/types'
 import { formatDate } from '../lib/dates'
 import { isTicketPriority, isTicketStatus } from '../lib/ticket'
 import { isGuid } from '../lib/tickets/guid'
@@ -58,7 +59,7 @@ export function TicketDetailPage() {
       </>
     )
   } else if (ticket.data) {
-    content = <TicketView ticket={ticket.data} heading={heading} />
+    content = <TicketView ticket={ticket.data} viewer={viewer} heading={heading} />
   } else if (ticket.isError) {
     content = (
       <EmptyState
@@ -85,7 +86,15 @@ export function TicketDetailPage() {
   )
 }
 
-function TicketView({ ticket, heading }: { ticket: TicketDetail; heading: RefObject<HTMLHeadingElement | null> }) {
+function TicketView({
+  ticket,
+  viewer,
+  heading,
+}: {
+  ticket: TicketDetail
+  viewer: CurrentUser
+  heading: RefObject<HTMLHeadingElement | null>
+}) {
   return (
     <>
       <h1 ref={heading} tabIndex={-1} className="text-3xl break-words text-ink focus:outline-none">
@@ -110,7 +119,7 @@ function TicketView({ ticket, heading }: { ticket: TicketDetail; heading: RefObj
         {/* The API keeps the line breaks the author typed. */}
         <p className="break-words whitespace-pre-wrap text-ink">{ticket.description}</p>
       </section>
-      <TicketComments ticketId={ticket.id} />
+      <TicketComments ticketId={ticket.id} closed={ticket.status === 'Closed'} viewer={viewer} />
     </>
   )
 }

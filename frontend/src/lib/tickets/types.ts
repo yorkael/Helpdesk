@@ -34,6 +34,13 @@ export interface TicketComment {
   createdAt: string
 }
 
+// POST /api/tickets/{id}/comments (CreateCommentRequest in Helpdesk.Application). isInternal is always sent: the
+// API rejects a comment without it rather than guess.
+export interface NewComment {
+  content: string
+  isInternal: boolean
+}
+
 export interface PagedResponse<T> {
   items: T[]
   page: number
