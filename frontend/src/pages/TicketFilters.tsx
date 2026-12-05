@@ -14,8 +14,9 @@ import type { TicketListParams } from '../lib/tickets/listParams'
 import { Button } from '../ui/Button'
 import { Checkbox } from '../ui/Checkbox'
 import { Field, Input, Select } from '../ui/Field'
+import { useAgents } from './useAgents'
 
-// GET /api/categories and GET /api/agents (CategoryResponse and AgentResponse in Helpdesk.Application).
+// GET /api/categories (CategoryResponse in Helpdesk.Application), and the agents, which have the same shape.
 interface NamedOption {
   id: string
   name: string
@@ -42,12 +43,8 @@ export function TicketFilters({ params, viewer, onChange }: TicketFiltersProps) 
     queryKey: ['categories'],
     queryFn: ({ signal }) => api.request<NamedOption[]>('/api/categories', { signal }),
   })
-  // Only an admin may read the agents; an agent's only assignee filter is themselves.
-  const agents = useQuery({
-    queryKey: ['agents'],
-    queryFn: ({ signal }) => api.request<NamedOption[]>('/api/agents', { signal }),
-    enabled: viewer.role === 'Admin',
-  })
+  // An agent's only assignee filter is themselves.
+  const agents = useAgents(viewer)
 
   // Any change starts again from the first page: the old page number means nothing for another result.
   function apply(changes: Partial<TicketListParams>) {
