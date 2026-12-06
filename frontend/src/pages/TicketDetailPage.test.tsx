@@ -11,12 +11,15 @@ import { listLinkFrom, ticketPath } from '../lib/tickets/paths'
 import type { TicketDetail } from '../lib/tickets/types'
 import { LOADING_INDICATOR_DELAY_MS } from '../lib/useDelayedFlag'
 import { createFakeSession, userWithRole } from '../test/fakeSession'
+import { TicketActions } from './TicketActions'
 import { TicketComments } from './TicketComments'
 import { TicketDetailPage } from './TicketDetailPage'
 
 // The comments are TicketComments.test's: replaced here, they send no request of their own, and this file only
 // checks that the page mounts them for its ticket.
 vi.mock('./TicketComments', () => ({ TicketComments: vi.fn<typeof TicketComments>(() => <p>Comments</p>) }))
+// The same for the actions, which are TicketActions.test's.
+vi.mock('./TicketActions', () => ({ TicketActions: vi.fn<typeof TicketActions>(() => <p>Actions</p>) }))
 
 const TICKET_ID = '00000000-0000-4000-8000-000000000001'
 
@@ -68,6 +71,7 @@ describe('TicketDetailPage', () => {
   beforeEach(() => {
     // So a test reads only its own render's calls.
     vi.mocked(TicketComments).mockClear()
+    vi.mocked(TicketActions).mockClear()
   })
 
   afterEach(() => {
@@ -115,6 +119,39 @@ describe('TicketDetailPage', () => {
     await ticketHeading()
 
     expect(vi.mocked(TicketComments).mock.lastCall![0].closed).toBe(true)
+  })
+
+  it('offers an agent the ticket actions, for this ticket and its title, between the description and the comments', async () => {
+    renderDetailAt(`/tickets/${TICKET_ID}`, (request) => request.mockResolvedValueOnce(ticket()), userWithRole('Agent'))
+
+    const title = await ticketHeading()
+
+    expect(vi.mocked(TicketActions).mock.lastCall![0]).toEqual({ ticket: ticket(), heading: { current: title } })
+    const [description, actions, comments] = [
+      screen.getByRole('region', { name: 'Description' }),
+      screen.getByText('Actions'),
+      screen.getByText('Comments'),
+    ]
+    expect([
+      description.compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING,
+      actions.compareDocumentPosition(comments) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ]).toEqual([Node.DOCUMENT_POSITION_FOLLOWING, Node.DOCUMENT_POSITION_FOLLOWING])
+  })
+
+  it('offers an admin the ticket actions', async () => {
+    renderDetailAt(`/tickets/${TICKET_ID}`, (request) => request.mockResolvedValueOnce(ticket()), userWithRole('Admin'))
+
+    await ticketHeading()
+
+    expect(TicketActions).toHaveBeenCalled()
+  })
+
+  it('offers a client no ticket actions', async () => {
+    renderDetailAt(`/tickets/${TICKET_ID}`, (request) => request.mockResolvedValueOnce(ticket()), userWithRole('Client'))
+
+    await ticketHeading()
+
+    expect(TicketActions).not.toHaveBeenCalled()
   })
 
   it('shows an unassigned ticket, and a status and priority this build does not know, as the API sent them', async () => {

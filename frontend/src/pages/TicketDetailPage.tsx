@@ -15,6 +15,7 @@ import { EmptyState } from '../ui/EmptyState'
 import { PriorityIndicator } from '../ui/PriorityIndicator'
 import { LoadingRegion, Skeleton } from '../ui/Skeleton'
 import { StatusBadge } from '../ui/StatusBadge'
+import { TicketActions } from './TicketActions'
 import { TicketComments } from './TicketComments'
 
 // Open to every signed-in role: the API answers 404 for a ticket the user may not see, the same as for one that
@@ -119,6 +120,8 @@ function TicketView({
         {/* The API keeps the line breaks the author typed. */}
         <p className="break-words whitespace-pre-wrap text-ink">{ticket.description}</p>
       </section>
+      {/* The roles the API lets change a ticket, named here and nowhere else. */}
+      {(viewer.role === 'Admin' || viewer.role === 'Agent') && <TicketActions ticket={ticket} heading={heading} />}
       <TicketComments ticketId={ticket.id} closed={ticket.status === 'Closed'} viewer={viewer} />
     </>
   )
