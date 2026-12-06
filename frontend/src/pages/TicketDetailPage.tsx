@@ -121,7 +121,7 @@ function TicketView({
         <p className="break-words whitespace-pre-wrap text-ink">{ticket.description}</p>
       </section>
       {/* The roles the API lets change a ticket, named here and nowhere else. */}
-      {(viewer.role === 'Admin' || viewer.role === 'Agent') && <TicketActions ticket={ticket} heading={heading} />}
+      {(viewer.role === 'Admin' || viewer.role === 'Agent') && <TicketActions ticket={ticket} viewer={viewer} heading={heading} />}
       <TicketComments ticketId={ticket.id} closed={ticket.status === 'Closed'} viewer={viewer} />
     </>
   )

@@ -1,15 +1,18 @@
 import { useState, type RefObject } from 'react'
+import type { CurrentUser } from '../lib/auth/types'
 import { isTicketStatus } from '../lib/ticket'
 import type { TicketDetail } from '../lib/tickets/types'
+import { AssignForm, AssignToMe } from './AssignForm'
 import { StatusForm } from './StatusForm'
 
 type TicketActionsProps = {
   ticket: TicketDetail
+  viewer: CurrentUser
   heading: RefObject<HTMLHeadingElement | null>
 }
 
 // Only for staff: the page decides who sees it, and the API authorizes each change on its own.
-export function TicketActions({ ticket, heading }: TicketActionsProps) {
+export function TicketActions({ ticket, viewer, heading }: TicketActionsProps) {
   // One region for the section, on the page from the start, so a change is read even when it closes the ticket.
   const [announcement, setAnnouncement] = useState('')
   const status = isTicketStatus(ticket.status) ? ticket.status : null
@@ -27,9 +30,16 @@ export function TicketActions({ ticket, heading }: TicketActionsProps) {
       {status === 'Closed' ? (
         <p className="text-sm text-muted">This ticket is closed, so it can't be changed.</p>
       ) : (
-        status !== null && (
-          <StatusForm status={status} assigned={ticket.assignedToId !== null} heading={heading} changes={changes} />
-        )
+        <>
+          {viewer.role === 'Admin' && <AssignForm viewer={viewer} changes={changes} />}
+          {viewer.role === 'Agent' && ticket.assignedToId === null && (
+            <AssignToMe viewer={viewer} heading={heading} changes={changes} />
+          )}
+          {/* A status this build does not know has no moves it can offer; the assignee can still change. */}
+          {status !== null && (
+            <StatusForm status={status} assigned={ticket.assignedToId !== null} heading={heading} changes={changes} />
+          )}
+        </>
       )}
     </section>
   )

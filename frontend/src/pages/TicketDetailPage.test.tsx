@@ -121,12 +121,13 @@ describe('TicketDetailPage', () => {
     expect(vi.mocked(TicketComments).mock.lastCall![0].closed).toBe(true)
   })
 
-  it('offers an agent the ticket actions, for this ticket and its title, between the description and the comments', async () => {
-    renderDetailAt(`/tickets/${TICKET_ID}`, (request) => request.mockResolvedValueOnce(ticket()), userWithRole('Agent'))
+  it('offers an agent the ticket actions, as this agent, for this ticket and its title, between the description and the comments', async () => {
+    const agent = userWithRole('Agent')
+    renderDetailAt(`/tickets/${TICKET_ID}`, (request) => request.mockResolvedValueOnce(ticket()), agent)
 
     const title = await ticketHeading()
 
-    expect(vi.mocked(TicketActions).mock.lastCall![0]).toEqual({ ticket: ticket(), heading: { current: title } })
+    expect(vi.mocked(TicketActions).mock.lastCall![0]).toEqual({ ticket: ticket(), viewer: agent, heading: { current: title } })
     const [description, actions, comments] = [
       screen.getByRole('region', { name: 'Description' }),
       screen.getByText('Actions'),
