@@ -41,6 +41,23 @@ export interface NewComment {
   isInternal: boolean
 }
 
+// GET /api/tickets/{id}/history (TicketHistoryEntryResponse in Helpdesk.Application), a list oldest first. Values
+// as stored: status names for the status, user ids for the assignee with the users' names alongside.
+export interface TicketHistoryEntry {
+  id: string
+  // "Status" or "AssignedToId" (AuditFields in Helpdesk.Domain); a newer API may record other fields.
+  field: string
+  oldValue: string | null
+  newValue: string | null
+  // For the assignee only: the users' names, or null when an id matches no user. Always null for other fields.
+  oldValueName: string | null
+  newValueName: string | null
+  changedById: string
+  changedByName: string
+  /** ISO 8601, in UTC. */
+  changedAt: string
+}
+
 export interface PagedResponse<T> {
   items: T[]
   page: number

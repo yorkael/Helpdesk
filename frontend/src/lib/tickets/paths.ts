@@ -21,6 +21,11 @@ export function statusPath(ticketId: string): string {
   return `/api/tickets/${ticketId}/status`
 }
 
+/** The API's address for one ticket's history. */
+export function historyPath(ticketId: string): string {
+  return `/api/tickets/${ticketId}/history`
+}
+
 /** The app's address for one ticket's page. */
 export function ticketLink(ticketId: string): string {
   return `/tickets/${ticketId}`

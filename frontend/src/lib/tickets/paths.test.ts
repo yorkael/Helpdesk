@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { readTicketListParams, writeTicketListParams } from './listParams'
-import { assigneePath, commentsPath, listLinkFrom, statusPath, ticketLink, ticketPath } from './paths'
+import { assigneePath, commentsPath, historyPath, listLinkFrom, statusPath, ticketLink, ticketPath } from './paths'
 
 // The list's own rules decide what the link keeps, so a change in them (listParams.test's job) cannot fail these
 // tests too.
@@ -30,6 +30,12 @@ describe('assigneePath', () => {
 describe('statusPath', () => {
   it("gives the API's address for changing one ticket's status", () => {
     expect(statusPath('00000000-0000-4000-8000-000000000001')).toBe('/api/tickets/00000000-0000-4000-8000-000000000001/status')
+  })
+})
+
+describe('historyPath', () => {
+  it("gives the API's address for one ticket's history", () => {
+    expect(historyPath('00000000-0000-4000-8000-000000000001')).toBe('/api/tickets/00000000-0000-4000-8000-000000000001/history')
   })
 })
 
