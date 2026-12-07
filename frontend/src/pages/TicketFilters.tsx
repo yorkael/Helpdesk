@@ -1,6 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
 import type { FormEvent } from 'react'
-import { useApiClient } from '../app/session/sessionContext'
 import type { CurrentUser } from '../lib/auth/types'
 import {
   isTicketPriority,
@@ -15,8 +13,9 @@ import { Button } from '../ui/Button'
 import { Checkbox } from '../ui/Checkbox'
 import { Field, Input, Select } from '../ui/Field'
 import { useAgents } from './useAgents'
+import { useCategories } from './useCategories'
 
-// GET /api/categories (CategoryResponse in Helpdesk.Application), and the agents, which have the same shape.
+// The categories and the agents have the same shape.
 interface NamedOption {
   id: string
   name: string
@@ -38,11 +37,7 @@ type TicketFiltersProps = {
 }
 
 export function TicketFilters({ params, viewer, onChange }: TicketFiltersProps) {
-  const api = useApiClient()
-  const categories = useQuery({
-    queryKey: ['categories'],
-    queryFn: ({ signal }) => api.request<NamedOption[]>('/api/categories', { signal }),
-  })
+  const categories = useCategories()
   // An agent's only assignee filter is themselves.
   const agents = useAgents(viewer)
 
