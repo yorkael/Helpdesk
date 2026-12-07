@@ -364,8 +364,8 @@ A "Manage ticket" section between the description and the comments, where staff 
 
 - **Assigning.** An admin picks one of the active agents from an "Assignee" select and presses Assign. The select always starts on "Choose an agent", never on the current assignee, so sending it is a choice; sending it empty gets "Choose an agent." without a request. An agent gets only an "Assign to me" button, and only on a ticket nobody has taken. An agent cannot reassign a ticket, and nobody can unassign one: the API has no way to send an empty assignee.
 - **Status.** The "Status" select starts on "Choose a status" and offers only the moves the API allows from the current status (see the table under [Tickets](#tickets)). A ticket with no assignee can only be closed, and the form says "Assign the ticket before starting work on it." Choosing Closed shows "A closed ticket can't be reopened, reassigned or commented on." The table is copied into the frontend so the select offers only moves that can work, but the API stays the authority and answers `409` to any other. A closed ticket shows "This ticket is closed, so it can't be changed." instead of the forms, and takes no more comments.
-- **After a change.** The ticket is fetched again, and the list is marked as stale so it is fetched again when it is next shown. Only once the ticket has been reloaded does the section say what changed ("Ticket assigned to Ana Agent.", "Ticket assigned to you.", "Status changed to Resolved."), through its own status region, which is emptied as each change is sent so the same text twice in a row is announced twice. The focus stays on the button, which remains focusable while it is busy. When the control goes away (an agent's "Assign to me" once the ticket is theirs, or the forms once the ticket is closed), the focus moves to the ticket's title. After an empty submit, it moves to the select.
-- **When a change fails**, the choice is kept for another try (after a `409`, the select shows it only if it is still one of the moves offered), and the message, shown as an alert, depends only on the status:
+- **After a change.** The ticket is fetched again, and the list is marked as stale so it is fetched again when it is next shown. Only once the ticket has been reloaded does the section say what changed ("Ticket assigned to Sam Agent.", "Ticket assigned to you.", "Status changed to Resolved."), through its own status region, which is emptied as each change is sent so the same text twice in a row is announced twice. The focus stays on the button, which remains focusable while it is busy. When the control goes away (an agent's "Assign to me" once the ticket is theirs, or the forms once the ticket is closed), the focus moves to the ticket's title. After an empty submit, it moves to the select.
+- **When a change fails**, the choice is kept for another try only while it is still one of the moves offered (for an admin assigning, one of the agents listed); otherwise the select returns to "Choose a status" (or "Choose an agent") and nothing is sent. The message, shown as an alert, depends only on the status:
 
   | Answer | Message | Also |
   |---|---|---|
@@ -384,9 +384,9 @@ Verified by hand against the full stack in an isolated compose project:
 - An admin assigning a ticket, reassigning it, and moving it through each status step.
 - An agent taking an unassigned ticket and moving it through to Closed, and an agent closing an unassigned ticket directly.
 - A client opening a ticket: no "Manage ticket" section.
-- An agent changing a ticket that had been assigned to another agent in the meantime: the `404`.
+- An agent changing a ticket that had been assigned to another agent in the meantime: the `404`, then the "Ticket not found" page.
 - A status changed behind the page: the `409` message, then the ticket with its new status, the select back on "Choose a status" and the new options.
-- The API stopped, then a single save once it was back.
+- The API stopped, then the change sent again once it was back: it was saved exactly once.
 - A change saved while its reload was blocked on purpose: the "saved" alert and the Reload ticket button.
 - The layout at 375 and 320 px wide, forced-colors mode, the keyboard and where the focus lands.
 - The browser console showed no errors other than the expected ones: the failed requests while the API was stopped and the request blocked on purpose.
