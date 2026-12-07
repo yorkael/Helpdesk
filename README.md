@@ -358,6 +358,48 @@ Known limitations:
 - **A ticket closed by someone else.** After a `409`, the form stays on screen with its error until the ticket is fetched again, when the user returns to the tab or reloads the page.
 - **Stale screen reader text.** The status region keeps the text of the first load: if a ticket loaded with no comments and a later reload brings some, a screen reader in browse mode can still read "No comments yet." under "Comments (2)". The visible text is right, since that line is shown only while there are no comments. Left for the accessibility pass, with the list's two limitations above: its summary describes the previous result while a new page loads or after a failed reload, and an empty result is not announced.
 
+### Ticket actions
+
+A "Manage ticket" section between the description and the comments, where staff assign the ticket and change its status. Only admins and agents get it: a client sees nothing new, and the API answers `403` to a client who tries either change anyway. The page decides who sees the section; the API authorizes each change on its own.
+
+- **Assigning.** An admin picks one of the active agents from an "Assignee" select and presses Assign. The select always starts on "Choose an agent", never on the current assignee, so sending it is a choice; sending it empty gets "Choose an agent." without a request. An agent gets only an "Assign to me" button, and only on a ticket nobody has taken. An agent cannot reassign a ticket, and nobody can unassign one: the API has no way to send an empty assignee.
+- **Status.** The "Status" select starts on "Choose a status" and offers only the moves the API allows from the current status (see the table under [Tickets](#tickets)). A ticket with no assignee can only be closed, and the form says "Assign the ticket before starting work on it." Choosing Closed shows "A closed ticket can't be reopened, reassigned or commented on." The table is copied into the frontend so the select offers only moves that can work, but the API stays the authority and answers `409` to any other. A closed ticket shows "This ticket is closed, so it can't be changed." instead of the forms, and takes no more comments.
+- **After a change.** The ticket is fetched again, and the list is marked as stale so it is fetched again when it is next shown. Only once the ticket has been reloaded does the section say what changed ("Ticket assigned to Ana Agent.", "Ticket assigned to you.", "Status changed to Resolved."), through its own status region, which is emptied as each change is sent so the same text twice in a row is announced twice. The focus stays on the button, which remains focusable while it is busy. When the control goes away (an agent's "Assign to me" once the ticket is theirs, or the forms once the ticket is closed), the focus moves to the ticket's title. After an empty submit, it moves to the select.
+- **When a change fails**, the choice is kept for another try (after a `409`, the select shows it only if it is still one of the moves offered), and the message, shown as an alert, depends only on the status:
+
+  | Answer | Message | Also |
+  |---|---|---|
+  | `400` on assigning | "That agent can't take tickets now. Choose another." (an agent taking a ticket: "You can't take tickets now.") | An admin's list of agents is fetched again |
+  | `400` on the status | "Check the status and try again." | |
+  | `403` | "You can't make this change." | The session stays open |
+  | `404` | "This ticket is no longer available to you." | The ticket is fetched again, and the page shows "Ticket not found" |
+  | `409` | "This ticket changed since you opened it. Check it and try again." | The ticket is fetched again, with its new status, assignee and options |
+  | Network failure or server error | "Couldn't save the change. Try again." | |
+
+- **Saved but not reloaded.** If the API saved the change but the ticket could not be fetched again, the section says "Your change was saved, but the ticket couldn't be reloaded." with a "Reload ticket" button, and announces nothing until a reload succeeds.
+- **Sending again.** Two quick submits send one request, and a failed change is never sent again on its own: the only automatic second attempt is the API client's single retry after a `401` and a token refresh, which the API rejected before saving anything. Sending it again by hand is safe: both changes are `PUT` requests, and sending the current assignee or status answers `200` without changing anything or adding to the history. Comments are different (see [Ticket detail](#ticket-detail)).
+
+Verified by hand against the full stack in an isolated compose project:
+
+- An admin assigning a ticket, reassigning it, and moving it through each status step.
+- An agent taking an unassigned ticket and moving it through to Closed, and an agent closing an unassigned ticket directly.
+- A client opening a ticket: no "Manage ticket" section.
+- An agent changing a ticket that had been assigned to another agent in the meantime: the `404`.
+- A status changed behind the page: the `409` message, then the ticket with its new status, the select back on "Choose a status" and the new options.
+- The API stopped, then a single save once it was back.
+- A change saved while its reload was blocked on purpose: the "saved" alert and the Reload ticket button.
+- The layout at 375 and 320 px wide, forced-colors mode, the keyboard and where the focus lands.
+- The browser console showed no errors other than the expected ones: the failed requests while the API was stopped and the request blocked on purpose.
+
+Known limitations:
+
+- **Closing cannot be undone.** Only the hint under the select warns about it; there is no confirmation dialog.
+- **Closing discards an unsent comment.** Once the ticket is closed, the comment form is replaced by the closed message, and any text typed in it is lost.
+- **A slow confirmation with the API down.** If the API stops right after saving a change, the reload of the ticket goes through the same retries as every query, so the button stays busy for about 23 seconds (the delay measured on the ticket list) before the "saved" alert shows.
+- **A copied table of moves.** The allowed status changes are mirrored in the frontend. If the backend's rules change, the select can offer too few moves or moves that fail; the API still answers `409` to those.
+- **The concurrency conflict is not tested by hand.** Two changes saved at the same moment cannot be timed by hand, so the `409` from optimistic concurrency is covered by a backend test and by a simulated `409` in the frontend tests only.
+- **No self-assignment for admins, and no unassigning.** An admin is not an agent, so they cannot assign a ticket to themselves, and nothing can return a ticket to unassigned.
+
 ## Continuous integration
 
 The [CI workflow](.github/workflows/ci.yml) runs on every pull request to `main` and every push to `main`, and can also be started by hand from the Actions tab. It has two jobs, which run in parallel on `ubuntu-24.04`:
