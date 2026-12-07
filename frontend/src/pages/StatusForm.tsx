@@ -1,6 +1,6 @@
 import { useState, type FormEvent, type RefObject } from 'react'
 import { useApiClient } from '../app/session/sessionContext'
-import { isTicketStatus, nextStatuses, TICKET_STATUS_LABELS, type TicketStatus } from '../lib/ticket'
+import { nextStatuses, TICKET_STATUS_LABELS, type TicketStatus } from '../lib/ticket'
 import { statusPath } from '../lib/tickets/paths'
 import { Button } from '../ui/Button'
 import { Field, Select } from '../ui/Field'
@@ -24,9 +24,12 @@ export function StatusForm({ status, assigned, heading, changes }: StatusFormPro
     'Check the status and try again.',
     changes,
   )
-  const [choice, setChoice] = useState('')
+  const [picked, setPicked] = useState('')
   const [fieldError, setFieldError] = useState<string | null>(null)
   const options = nextStatuses(status, assigned)
+  // A pick the ticket no longer offers (it changed since, after a 409 or any refetch) counts as none: the select
+  // can't show it, so it is neither checked nor sent.
+  const choice = options.find((next) => next === picked)
 
   let hint: string | undefined
   if (choice === 'Closed') {
@@ -38,14 +41,14 @@ export function StatusForm({ status, assigned, heading, changes }: StatusFormPro
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const select = event.currentTarget.elements.namedItem('status') as HTMLSelectElement
-    if (!isTicketStatus(choice)) {
+    if (choice === undefined) {
       setFieldError('Choose a status.')
       select.focus()
       return
     }
     setFieldError(null)
     if (await change.submit(choice, `Status changed to ${TICKET_STATUS_LABELS[choice]}.`)) {
-      setChoice('')
+      setPicked('')
       // A closed ticket loses this form: focus goes to the ticket's title rather than to the page's start.
       if (choice === 'Closed') {
         heading.current?.focus()
@@ -56,7 +59,7 @@ export function StatusForm({ status, assigned, heading, changes }: StatusFormPro
   return (
     <form noValidate onSubmit={(event) => void handleSubmit(event)} className="flex flex-col gap-3">
       <Field label="Status" hint={hint} error={fieldError ?? undefined}>
-        <Select name="status" value={choice} onChange={(event) => setChoice(event.target.value)}>
+        <Select name="status" value={choice ?? ''} onChange={(event) => setPicked(event.target.value)}>
           <option value="">Choose a status</option>
           {options.map((next) => (
             <option key={next} value={next}>

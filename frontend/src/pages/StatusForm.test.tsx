@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react'
+import { act, cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useRef } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -60,23 +60,33 @@ function renderForm({
     onSending: vi.fn<ChangeOptions['onSending']>(),
     onChanged: vi.fn<ChangeOptions['onChanged']>(),
   }
-  function Harness() {
+  function Harness({ shown }: { shown: TicketStatus }) {
     const heading = useRef<HTMLHeadingElement>(null)
     return (
       <>
         <h1 ref={heading} tabIndex={-1}>
           Ticket
         </h1>
-        <StatusForm status={status} assigned={assigned} heading={heading} changes={changes} />
+        <StatusForm status={shown} assigned={assigned} heading={heading} changes={changes} />
       </>
     )
   }
-  render(
+  const view = render(
     <SessionContext value={fake.session}>
-      <Harness />
+      <Harness shown={status} />
     </SessionContext>,
   )
-  return { fake, change, changes, moves }
+  // The ticket fetched again (after a 409, or any refetch) in another status, with these moves; the form stays.
+  function reloadAs(reloaded: TicketStatus, reloadedMoves: TicketStatus[]) {
+    expect(reloadedMoves, 'a reloaded ticket with moves to offer').not.toEqual([])
+    vi.mocked(nextStatuses).mockReturnValue(reloadedMoves)
+    view.rerender(
+      <SessionContext value={fake.session}>
+        <Harness shown={reloaded} />
+      </SessionContext>,
+    )
+  }
+  return { fake, change, changes, moves, reloadAs }
 }
 
 const statusBox = () => screen.getByRole('combobox', { name: 'Status' })
@@ -128,14 +138,26 @@ describe('StatusForm', () => {
     expect(statusBox()).toHaveAccessibleDescription("A closed ticket can't be reopened, reassigned or commented on.")
   })
 
-  it('asks for a status before sending, with focus on the select', async () => {
-    const { change } = renderForm()
-
+  // The select can only show a choice it offers, so one that is no longer offered counts as none. Each case gets a
+  // form of its own: in the same form, the first case's message would still be on screen for the second.
+  it('asks for a status before sending, with the focus on the select, also when the chosen one is no longer offered', async () => {
+    const empty = renderForm()
     await userEvent.setup().click(changeButton())
 
-    expect(statusBox()).toHaveAccessibleDescription(/Choose a status\./)
-    expect(statusBox()).toHaveFocus()
-    expect(change.submit).not.toHaveBeenCalled()
+    expect(statusBox(), 'nothing chosen: asks for a status').toHaveAccessibleDescription(/Choose a status\./)
+    expect(statusBox(), 'nothing chosen: focus on the select').toHaveFocus()
+    expect(empty.change.submit, 'nothing chosen: nothing sent').not.toHaveBeenCalled()
+    cleanup()
+
+    const stale = renderForm({ status: 'InProgress', moves: ['WaitingOnCustomer', 'Resolved'] })
+    await choose('Resolved')
+    stale.reloadAs('Resolved', ['InProgress', 'Closed'])
+    expect(statusBox(), 'no longer offered: shown as none').toHaveValue('')
+    await userEvent.setup().click(changeButton())
+
+    expect(stale.change.submit, 'no longer offered: nothing sent').not.toHaveBeenCalled()
+    expect(statusBox(), 'no longer offered: asks for a status').toHaveAccessibleDescription(/Choose a status\./)
+    expect(statusBox(), 'no longer offered: focus on the select').toHaveFocus()
   })
 
   it("sends a status to the API as a change to the ticket's status", async () => {

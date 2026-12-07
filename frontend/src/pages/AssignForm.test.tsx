@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, within } from '@testing-library/react'
+import { act, cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useRef, type ReactNode, type RefObject } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -101,14 +101,15 @@ function renderWith(
       </>
     )
   }
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={queryClient}>
       <SessionContext value={fake.session}>
         <Harness />
       </SessionContext>
     </QueryClientProvider>,
   )
-  return { fake, change, changes }
+  return { fake, change, changes, queryClient }
 }
 
 const renderAssign = (setup: Omit<Setup, 'viewer'> = {}) =>
@@ -163,15 +164,31 @@ describe('AssignForm', () => {
     await vi.waitFor(() => expect(assigneeBox()).toHaveAccessibleDescription("Couldn't load the agents."))
   })
 
-  it('asks for an agent before sending, with focus on the select', async () => {
-    const { change } = renderAssign()
+  // The select can only show an agent it offers, so one gone from the list (no longer active) counts as none. Each
+  // case gets a form of its own: in the same form, the first case's message would still be on screen for the second.
+  it('asks for an agent before sending, with the focus on the select, also when the chosen one is no longer offered', async () => {
+    const empty = renderAssign()
     await agentsShown()
-
     await userEvent.setup().click(screen.getByRole('button', { name: 'Assign' }))
 
-    expect(assigneeBox()).toHaveAccessibleDescription(/Choose an agent\./)
-    expect(assigneeBox()).toHaveFocus()
-    expect(change.submit).not.toHaveBeenCalled()
+    expect(assigneeBox(), 'nothing chosen: asks for an agent').toHaveAccessibleDescription(/Choose an agent\./)
+    expect(assigneeBox(), 'nothing chosen: focus on the select').toHaveFocus()
+    expect(empty.change.submit, 'nothing chosen: nothing sent').not.toHaveBeenCalled()
+    cleanup()
+
+    const stale = renderAssign({ queues: { agents: [AGENTS, AGENTS.slice(1)] } })
+    await agentsShown()
+    await userEvent.setup().selectOptions(assigneeBox(), AGENTS[0].name)
+    await act(() => stale.queryClient.refetchQueries())
+    await vi.waitFor(() =>
+      expect(screen.queryByRole('option', { name: AGENTS[0].name }), 'no longer offered: gone from the list').toBeNull(),
+    )
+    expect(assigneeBox(), 'no longer offered: shown as none').toHaveValue('')
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Assign' }))
+
+    expect(stale.change.submit, 'no longer offered: nothing sent').not.toHaveBeenCalled()
+    expect(assigneeBox(), 'no longer offered: asks for an agent').toHaveAccessibleDescription(/Choose an agent\./)
+    expect(assigneeBox(), 'no longer offered: focus on the select').toHaveFocus()
   })
 
   it("sends an agent to the API as the ticket's assignee", async () => {
