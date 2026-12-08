@@ -17,6 +17,7 @@ import { LoadingRegion, Skeleton } from '../ui/Skeleton'
 import { StatusBadge } from '../ui/StatusBadge'
 import { TicketActions } from './TicketActions'
 import { TicketComments } from './TicketComments'
+import { TicketHistory } from './TicketHistory'
 
 // Open to every signed-in role: the API answers 404 for a ticket the user may not see, the same as for one that
 // does not exist, so the page cannot tell the two apart and does not try.
@@ -123,6 +124,8 @@ function TicketView({
       {/* The roles the API lets change a ticket, named here and nowhere else. */}
       {(viewer.role === 'Admin' || viewer.role === 'Agent') && <TicketActions ticket={ticket} viewer={viewer} heading={heading} />}
       <TicketComments ticketId={ticket.id} closed={ticket.status === 'Closed'} viewer={viewer} />
+      {/* The only role the API lets read the history. */}
+      {viewer.role === 'Admin' && <TicketHistory ticketId={ticket.id} />}
     </>
   )
 }

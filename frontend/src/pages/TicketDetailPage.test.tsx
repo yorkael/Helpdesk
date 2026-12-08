@@ -14,12 +14,15 @@ import { createFakeSession, userWithRole } from '../test/fakeSession'
 import { TicketActions } from './TicketActions'
 import { TicketComments } from './TicketComments'
 import { TicketDetailPage } from './TicketDetailPage'
+import { TicketHistory } from './TicketHistory'
 
 // The comments are TicketComments.test's: replaced here, they send no request of their own, and this file only
 // checks that the page mounts them for its ticket.
 vi.mock('./TicketComments', () => ({ TicketComments: vi.fn<typeof TicketComments>(() => <p>Comments</p>) }))
 // The same for the actions, which are TicketActions.test's.
 vi.mock('./TicketActions', () => ({ TicketActions: vi.fn<typeof TicketActions>(() => <p>Actions</p>) }))
+// And for the history, which is TicketHistory.test's.
+vi.mock('./TicketHistory', () => ({ TicketHistory: vi.fn<typeof TicketHistory>(() => <p>History</p>) }))
 
 const TICKET_ID = '00000000-0000-4000-8000-000000000001'
 
@@ -49,14 +52,14 @@ function renderDetailAt(entry: InitialEntry, answer: (request: FakeRequest) => v
   // Set before the first render, which already sends the request.
   answer(fake.request)
   const router = createMemoryRouter([{ path: '/tickets/:ticketId', Component: TicketDetailPage }], { initialEntries: [entry] })
-  render(
+  const view = render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <SessionContext value={fake.session}>
         <RouterProvider router={router} />
       </SessionContext>
     </QueryClientProvider>,
   )
-  return { fake }
+  return { fake, view }
 }
 
 const ticketHeading = () => screen.findByRole('heading', { level: 1, name: 'Printer on floor 3 does not respond' })
@@ -72,6 +75,7 @@ describe('TicketDetailPage', () => {
     // So a test reads only its own render's calls.
     vi.mocked(TicketComments).mockClear()
     vi.mocked(TicketActions).mockClear()
+    vi.mocked(TicketHistory).mockClear()
   })
 
   afterEach(() => {
@@ -153,6 +157,34 @@ describe('TicketDetailPage', () => {
     await ticketHeading()
 
     expect(TicketActions).not.toHaveBeenCalled()
+  })
+
+  it("shows an admin this ticket's history", async () => {
+    renderDetailAt(`/tickets/${TICKET_ID}`, (request) => request.mockResolvedValueOnce(ticket()), userWithRole('Admin'))
+
+    await ticketHeading()
+
+    expect(vi.mocked(TicketHistory).mock.lastCall![0]).toEqual({ ticketId: TICKET_ID })
+  })
+
+  it('shows the history after the comments', async () => {
+    renderDetailAt(`/tickets/${TICKET_ID}`, (request) => request.mockResolvedValueOnce(ticket()), userWithRole('Admin'))
+
+    await ticketHeading()
+
+    expect(screen.getByText('Comments').compareDocumentPosition(screen.getByText('History')) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    )
+  })
+
+  it('shows the history to no one but an admin', async () => {
+    for (const role of ['Agent', 'Client'] as const) {
+      const { view } = renderDetailAt(`/tickets/${TICKET_ID}`, (request) => request.mockResolvedValueOnce(ticket()), userWithRole(role))
+      await ticketHeading()
+      view.unmount()
+    }
+
+    expect(TicketHistory).not.toHaveBeenCalled()
   })
 
   it('shows an unassigned ticket, and a status and priority this build does not know, as the API sent them', async () => {
