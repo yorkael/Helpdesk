@@ -74,6 +74,9 @@ export function useTicketChange<T>(
   const [unconfirmed, setUnconfirmed] = useState<string | null>(null)
 
   function reloadTicket(options?: { throwOnError: boolean }) {
+    // The history records the status and the assignee too, so it is fetched again with the ticket (only an admin's
+    // page has it). Not awaited: a history that fails to load must not make a saved change look unconfirmed.
+    void queryClient.invalidateQueries({ queryKey: ['ticket', ticketId, 'history'], exact: true })
     // Exact: the comments share the key's start and have not changed.
     return queryClient.invalidateQueries({ queryKey: ['ticket', ticketId], exact: true }, options)
   }

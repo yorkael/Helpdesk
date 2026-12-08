@@ -15,6 +15,7 @@ const TICKET_ID = '00000000-0000-4000-8000-000000000001'
 // itself is the test's own: the hook sends whatever request it is given.
 const TICKET_PATH = `/api/tickets/${TICKET_ID}`
 const COMMENTS_PATH = `/api/tickets/${TICKET_ID}/comments`
+const HISTORY_PATH = `/api/tickets/${TICKET_ID}/history`
 const CHANGE_PATH = `/api/tickets/${TICKET_ID}/status`
 
 const INVALID = 'Check it and try again.'
@@ -29,17 +30,20 @@ interface Queues {
   // The answers to the changes sent.
   changes?: Array<Answer<unknown>>
   comments?: Array<Answer<unknown[]>>
+  history?: Array<Answer<unknown[]>>
 }
 
 // Answers each kind of request from its own queue, in order. A request past the end of its queue fails the test,
 // like any request the fake session does not expect.
-function serve(request: FakeRequest, { tickets, changes = [], comments = [] }: Queues) {
+function serve(request: FakeRequest, { tickets, changes = [], comments = [], history = [] }: Queues) {
   request.mockImplementation(async (path, options) => {
     let queue: unknown[]
     if (options?.method === 'PUT') {
       queue = changes
     } else if (path === COMMENTS_PATH) {
       queue = comments
+    } else if (path === HISTORY_PATH) {
+      queue = history
     } else {
       queue = tickets
     }
@@ -54,9 +58,9 @@ function serve(request: FakeRequest, { tickets, changes = [], comments = [] }: Q
   })
 }
 
-// The ticket comes from its own query, as on the page, so a reload after a change is a real one. The comments'
-// query is there only when a test asks, to see that a change leaves it alone.
-function Harness({ withComments }: { withComments: boolean }) {
+// The ticket comes from its own query, as on the page, so a reload after a change is a real one. The comments' and
+// the history's queries are there only when a test asks, to see what a change does to them.
+function Harness({ withComments, withHistory }: { withComments: boolean; withHistory: boolean }) {
   const api = useApiClient()
   const loaded = useQuery({
     queryKey: ['ticket', TICKET_ID],
@@ -66,6 +70,11 @@ function Harness({ withComments }: { withComments: boolean }) {
     queryKey: ['ticket', TICKET_ID, 'comments'],
     queryFn: ({ signal }) => api.request<unknown[]>(COMMENTS_PATH, { signal }),
     enabled: withComments,
+  })
+  useQuery({
+    queryKey: ['ticket', TICKET_ID, 'history'],
+    queryFn: ({ signal }) => api.request<unknown[]>(HISTORY_PATH, { signal }),
+    enabled: withHistory,
   })
   return loaded.data ? <Changer /> : null
 }
@@ -94,13 +103,13 @@ function Changer() {
   )
 }
 
-function renderChange(queues: Queues, { withComments = false, queryClient = newQueryClient() } = {}) {
+function renderChange(queues: Queues, { withComments = false, withHistory = false, queryClient = newQueryClient() } = {}) {
   const fake = createFakeSession('authenticated', userWithRole('Agent'))
   serve(fake.request, queues)
   render(
     <QueryClientProvider client={queryClient}>
       <SessionContext value={fake.session}>
-        <Harness withComments={withComments} />
+        <Harness withComments={withComments} withHistory={withHistory} />
       </SessionContext>
     </QueryClientProvider>,
   )
@@ -122,6 +131,8 @@ const sentChanges = (request: FakeRequest) =>
   request.mock.calls.filter(([, options]) => options?.method === 'PUT').map(([path, options]) => ({ path, body: options?.body }))
 
 const ticketLoads = (request: FakeRequest) => request.mock.calls.filter(([path]) => path === TICKET_PATH).length
+
+const historyLoads = (request: FakeRequest) => request.mock.calls.filter(([path]) => path === HISTORY_PATH).length
 
 // A promise the test settles when it chooses, to look at the page while a request is in flight.
 function deferred<T>() {
@@ -191,6 +202,19 @@ describe('useTicketChange', () => {
     await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
 
     expect(fake.request.mock.calls.filter(([path]) => path === COMMENTS_PATH)).toHaveLength(1)
+  })
+
+  // Again, not how many times: the history's own reload is the point, not whether another reload repeats it.
+  it('fetches the history again with the ticket', async () => {
+    const { fake } = renderChange({ tickets: [{}, {}], changes: [{}], history: [[], []] }, { withHistory: true })
+    await sendButton()
+    const before = historyLoads(fake.request)
+    // Already asked for on the first render, so a first load that came late cannot pass for a reload.
+    expect(before).toBeGreaterThan(0)
+
+    await send()
+
+    await vi.waitFor(() => expect(historyLoads(fake.request)).toBeGreaterThan(before))
   })
 
   it('marks the ticket list to be fetched again', async () => {
