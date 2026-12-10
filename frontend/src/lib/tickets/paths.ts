@@ -31,6 +31,11 @@ export function historyPath(ticketId: string): string {
   return `/api/tickets/${ticketId}/history`
 }
 
+/** The app's address for the form that creates a ticket. */
+export function newTicketLink(): string {
+  return '/tickets/new'
+}
+
 /** The app's address for one ticket's page. */
 export function ticketLink(ticketId: string): string {
   return `/tickets/${ticketId}`
