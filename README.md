@@ -283,7 +283,7 @@ Known limitations:
 - **The user on screen comes from the access token.** `/me` answers with the token's claims, not with the database, so a change of role or name shows up only after the next refresh, up to 15 minutes later.
 - **The access token outlives Sign out.** Sign out revokes the refresh token; the access token is forgotten by the tab but stays valid until it expires, up to 15 minutes later.
 - **XSS.** A script injected into the page could read the refresh token from `localStorage`. This risk is accepted for v1. Moving the refresh token to an `httpOnly` cookie is tracked in [#44](https://github.com/yorkael/Helpdesk/issues/44), and a Content Security Policy arrives with the deployment ([#14](https://github.com/yorkael/Helpdesk/issues/14)).
-- **The forbidden page.** `/tickets` is the first staff-only route: a client who opens it gets the forbidden page and keeps the session.
+- **The forbidden page.** `/tickets` is for staff and `/tickets/new` is for clients: a user who opens the other role's page gets the forbidden page and keeps the session.
 
 ## Ticket list
 
@@ -308,7 +308,7 @@ Verified by hand against the full stack in an isolated compose project, with acc
 
 Known limitations:
 
-- **No list for clients yet.** A client has no "My tickets" screen: they land on the home page, and `/tickets` gives them the forbidden page. For now, a client can open one of their tickets only by its direct address (see [Ticket detail](#ticket-detail)).
+- **Clients have no ticket list.** `/tickets` gives a client the forbidden page. Their home page lists their 20 most recent tickets (see [Your tickets](#your-tickets)); an older one can be opened only by its direct address, and clients have no filters or search.
 - **Dates follow the browser.** The Created column is formatted with the browser's language and region, so the same ticket can read differently in two browsers.
 - **A lost refresh answer signs the user out everywhere.** With 15 seconds of network throttling, a refresh reached the API and rotated the token, but the browser gave up at its 15-second timeout and kept the old token. The next attempt presented it, and the API revoked every session of the user, including two unrelated ones ([#43](https://github.com/yorkael/Helpdesk/issues/43); see [Session handling](#session-handling)).
 - **A stale summary during an error.** When a reload of a list that had loaded fails, the summary keeps showing the last good result ("Showing 1–2 of 2 tickets") next to the error, and the error itself is not announced. Left for the accessibility pass.
@@ -399,6 +399,86 @@ Known limitations:
 - **A copied table of moves.** The allowed status changes are mirrored in the frontend. If the backend's rules change, the select can offer too few moves or moves that fail; the API still answers `409` to those.
 - **The concurrency conflict is not tested by hand.** Two changes saved at the same moment cannot be timed by hand, so the `409` from optimistic concurrency is covered by a backend test and by a simulated `409` in the frontend tests only.
 - **No self-assignment for admins, and no unassigning.** An admin is not an agent, so they cannot assign a ticket to themselves, and nothing can return a ticket to unassigned.
+
+### History
+
+A "History" section at the end of the ticket page, after the comments, for admins only. The API answers `403` to anyone else, so the page shows the section only to an admin and never asks for the history otherwise. As with "Manage ticket", the page decides who sees the section; the API authorizes each request on its own.
+
+- **The entries** come in the API's order, oldest first, as an ordered list. Each one shows the date and time of the change and one sentence that starts with who made it:
+
+  | Entry | Sentence |
+  |---|---|
+  | Creation | "Sam Client created the ticket." |
+  | Status change | "Alex Admin changed the status from Open to In progress." |
+  | First assignment | "Alex Admin assigned the ticket to Sam Agent." |
+  | Reassignment | "Alex Admin reassigned the ticket from Sam Agent to Kim Agent." |
+  | An assignee the API cannot name | "an unknown user" in place of the name |
+  | A field this build does not know | "Alex Admin changed Priority." |
+
+  A status this build does not know is shown as the API sent it.
+- **Names are the current ones.** The API looks the names up when the history is read, so an old entry shows the name a user has today.
+- **Comments are not part of the history.** The API records only the creation, the assignments and the status changes.
+- **After a change.** When an admin assigns the ticket or changes its status in "Manage ticket", the history is fetched again with the ticket, so the new entry appears without a reload. The section has no live region: "Manage ticket" already announces the change. A history that fails to reload does not make a saved change look unconfirmed.
+- **Loading and errors.** A skeleton shows only after 250 ms. A failed load shows "Couldn't load the history." as an alert with a Retry button, after the query's retries.
+
+## Creating a ticket
+
+A client creates a ticket at `/tickets/new`, from the "New ticket" link on their home page. Only clients get the link and the page: the route sits behind a client guard, so an admin or agent who opens the address gets the forbidden page, and the API answers `403` to staff who try anyway. The guard is UX only; the API authorizes the request on its own.
+
+- **The fields.** Title (up to 200 characters), Description (up to 4000 characters), Category and Priority. The two text fields show their limit as a hint and stop accepting input there. The categories come from the API; if they fail to load, the select says "Couldn't load the categories." and a Retry button fetches them again. The priorities (Low, Medium, High, Urgent) are a fixed list copied from the backend. The selects start on "Choose a category" and "Choose a priority", so both are deliberate choices.
+- **Checked before sending.** Every empty field gets its own error at once ("Enter a title.", "Describe the problem.", "Choose a category.", "Choose a priority.") without a request, and the focus moves to the first field with an error. A title or description with only spaces counts as empty, and both are sent without their surrounding spaces.
+- **A category no longer offered.** If the API answers that the chosen category does not exist (it was deleted after the list loaded), the field says so and the categories are fetched again. Once the new list no longer has it, the select goes back to "Choose a category", so the old choice is never sent again.
+- **Sending.** Two quick submits send one ticket: the form guards the submit itself, not only through the button's busy state. A failed ticket is never sent again on its own: the only automatic second attempt is the API client's single retry after a `401` and a token refresh, which the API rejected before saving anything.
+- **When creating fails**, everything typed stays in the form, and the focus moves to the first field the API refused. The message depends only on the status:
+
+  | Answer | Message | Also |
+  |---|---|---|
+  | `400` on the title | "Enter a title of up to 200 characters." on the field | |
+  | `400` on the description | "Describe the problem in up to 4000 characters." on the field | |
+  | `400` on the category | "That category is no longer available. Choose another." on the field | The categories are fetched again |
+  | `400` on the priority | "Choose a priority." on the field | |
+  | `400` on anything else | "Check the ticket and try again." | |
+  | `403` | "You can't create tickets." | The session stays open |
+  | Network failure or server error | "Couldn't create the ticket. Try again." | |
+
+  The messages without a field are alerts, emptied before each attempt so the same failure twice is announced twice.
+- **After creating**, the app opens the new ticket, and the ticket page moves the focus to its title. That is what says the ticket was created: there is no separate "Ticket created" message, by design. The ticket takes the form's place in the browser's history, so Back goes to the page before the form (the home page, when the form was opened from there) rather than to an empty form. The ticket lists are marked as stale, so the home page fetches them again and shows the new ticket.
+
+### Your tickets
+
+A client's home page lists their tickets under the "New ticket" link: the first page of 20, newest first, as the API sends them. Staff do not get this part; they have the [ticket list](#ticket-list).
+
+- **Each ticket** shows its title, linked to the ticket, and its status. A status this build does not know is shown as the API sent it.
+- **"Showing 20 of 29 tickets"** above the list is plain text, not a live region: the list changes only when the page loads.
+- **Loading, empty and errors.** A skeleton shows only after 250 ms. With no tickets, the page says "You have no tickets yet." A failed load shows "Couldn't load your tickets." with a Retry button in place of the list, after the query's retries.
+- **One query for both lists.** The home page uses the ticket list's own query, with the list's first page and no filters, so both share one request and one cache entry. Marking the ticket lists as stale, after a new ticket or a staff change, reaches both.
+
+Verified by hand against the full stack in an isolated compose project, for this section, [Your tickets](#your-tickets) and [History](#history):
+
+- A new client's home page: the empty state.
+- Creating a ticket with the local errors.
+- The API stopped while creating a ticket: the error, with the text kept. Once the API was back, one send created exactly one ticket.
+- Back after creating a ticket went to the home page.
+- A client with 29 tickets: "Showing 20 of 29 tickets", newest first.
+- The home page's list error with Retry, with its request blocked on purpose.
+- An admin's history, with its sentences.
+- The history fetched again after assigning, changing the status and reassigning.
+- The history's error with Retry.
+- Staff opening `/tickets/new`: the forbidden page.
+- An agent and a client opening a ticket: no History section.
+- The layout at 375 and 320 px wide, forced-colors mode and the keyboard.
+- The browser console showed no unexpected errors.
+
+Known limitations:
+
+- **A lost answer can duplicate a ticket.** If the API saved a ticket but its answer never arrived, the form shows the network error and keeps the text, and pressing "Create ticket" again creates a second ticket: requests carry no idempotency key.
+- **Staff cannot create tickets for a client.** The API lets only clients create tickets, so an admin or agent cannot open one on a customer's behalf.
+- **Copied priorities.** The four priorities are mirrored from the backend. If they change there, the form can offer a priority the API refuses or miss a new one.
+- **The history does not update live.** A change made by someone else shows up when the user returns to the tab or reloads the page.
+- **Current names, no comments.** The history shows each user's name as it is today, not as it was at the time of the change, and it leaves comments out.
+- **Leaving the form loses it.** What was typed in the form is not kept when the user leaves the page.
+- **Only the 20 most recent tickets on the home page.** A client cannot reach older tickets from home: there is no pagination, filter or search for clients.
+- **The skeleton of "Your tickets" reuses a status region.** It sits inside `LoadingRegion`, whose `role="status"` announces the loading text; that is the only live region of the list, so its error is not announced.
 
 ## Continuous integration
 
