@@ -13,8 +13,8 @@ A support ticket system built as a public portfolio project: a layered ASP.NET C
 | Backend | ASP.NET Core on .NET 10, C#, EF Core, FluentValidation |
 | Authentication | JWT bearer access tokens, rotating refresh tokens, role-based policies |
 | Database | PostgreSQL 18 |
-| Tests | xUnit, Testcontainers, WebApplicationFactory |
-| Frontend | React, TypeScript, Vite, Tailwind CSS |
+| Tests | xUnit, Testcontainers, WebApplicationFactory; Vitest, Testing Library and jsdom for the frontend |
+| Frontend | React, TypeScript, Vite, Tailwind CSS, React Router, TanStack Query, Zustand (session state only) |
 | Tooling | pnpm, oxlint |
 | Containers | Docker multi-stage images, Docker Compose, nginx |
 | CI | GitHub Actions |
@@ -67,7 +67,7 @@ The backend follows a layered architecture. Dependencies point inward, so busine
 ### Prerequisites
 
 - [.NET SDK 10](https://dotnet.microsoft.com/download/dotnet/10.0)
-- [Node.js](https://nodejs.org/) 22.12 or later
+- [Node.js](https://nodejs.org/) `^22.22.2 || ^24.15.0 || >=26.0.0`, the range jsdom 30 requires (Node 23 and 25 are excluded). The `engines` field in `frontend/package.json` only documents it: pnpm does not enforce it while the lockfile is up to date. CI and Docker use `frontend/.nvmrc`
 - [pnpm](https://pnpm.io/installation) (the version is pinned in `frontend/package.json`)
 - [Docker Desktop](https://www.docker.com/products/docker-desktop/) (full stack, local database and integration tests)
 
@@ -239,6 +239,247 @@ pnpm dev
 
 The app runs on http://localhost:5173.
 
+```bash
+pnpm lint    # oxlint, warnings fail
+pnpm test    # Vitest with Testing Library on jsdom
+pnpm build   # type check and production build
+```
+
+In development, http://localhost:5173/dev/gallery shows every UI primitive in its states (statuses, priorities, badges, fields, checkboxes, buttons, loading and empty states). The route exists only in development: the production build leaves the gallery out entirely.
+
+## Session handling
+
+How the frontend keeps a user signed in with the tokens described in [Authentication](#authentication).
+
+- **Where the tokens live.** The access token lives only in memory, inside the session manager: never in React state, the session store or browser storage. The refresh token is saved in `localStorage` under `helpdesk.refreshToken`, so a reload restores the session. If storage is blocked or full, the session still works, but only in that tab's memory.
+- **One refresh at a time.** Within a tab, simultaneous refreshes share one request. Across tabs, the refresh runs inside the Web Lock `helpdesk-refresh`: the refresh token is read from storage only once the lock is held, and the new one is saved before the lock is released, so the next tab always presents the current token. A refresh gives up after 15 seconds, so a hung request cannot hold the lock for every tab.
+- **Responses are checked.** A `200` from login or refresh without a non-empty `accessToken` and `refreshToken` is rejected before anything is stored. The `/me` response is not validated: a malformed one can only show wrong data on screen, and it touches neither the tokens nor storage.
+- **Only a 401 ends the session.** A refresh rejected with `401` signs the user out. A network failure, a timeout, a server error, rate limiting or a malformed answer leaves the session and the saved token as they were; on startup the app then shows "Can't reach the server" with a Retry button. A failed refresh is never repeated on its own. Queries are not retried after a `4xx` other than `408` and `429`, and a `403` never ends the session.
+- **How a session ends.** Every end drops the cached data of the previous user. The login page explains why the user is there:
+
+  | Reason | Cause | Notice on the login page | Returns to the requested page after signing in |
+  |---|---|---|---|
+  | `expired` | The API rejected the refresh token | "Your session expired. Please sign in again." | Yes |
+  | `signedOut` | The user pressed Sign out in the header | none | No: whoever signs in next starts from their own landing page |
+  | `endedElsewhere` | Another tab removed the saved token: it signed out, its session expired, or storage was cleared | "Your session ended in another tab. Please sign in again." | Yes |
+
+- **Sign out** removes the saved token inside the lock before calling the API, and signs the user out locally even if that call fails. Pressing it twice does nothing the second time. After a sign-out, the browser's Back button leads to a protected address again, which goes through the guard and lands on the login page, still without remembering the page.
+- **Other tabs** learn about a removed token from the browser's `storage` event and end their session without touching storage or the API. A token rotation writes a new value and is ignored. A sign-in in another tab is not propagated: the other tabs notice it at their next refresh, when they read the new token from storage.
+- **Guards are UX only.** `RequireAuth` and `RequireRole` decide which page to show; the API authorizes every request on its own. A role that may not see a page gets the forbidden page and keeps its session.
+
+Known limitations:
+
+- **Presenting a refresh token twice revokes every session of the user.** The API treats a rotated token presented again as stolen. Two refreshes with the same token count as reuse too, unless they arrive at almost the same instant ([#43](https://github.com/yorkael/Helpdesk/issues/43)). Measured against the API in an isolated compose project, 30 attempts per delay between the two requests:
+
+  | Delay between requests | Loser gets 401, winner keeps its session | All sessions revoked |
+  |---|---|---|
+  | 0 ms | 26 of 30 | 4 of 30 |
+  | 5, 20 and 100 ms | 0 of 30 | 30 of 30 |
+
+  The single-flight and the lock exist to avoid this. Without Web Locks (older browsers, pages not served from a secure context), the fallback serializes refreshes only within a tab, so two tabs can still trigger it.
+- **A lost or late answer.** If the server rotated the token but its answer never arrived, or the 15-second timeout fired after the server had already answered, the saved token is already used. Pressing Retry presents it again and revokes every session of the user.
+- **One session per browser.** All tabs share one saved token: signing in as another user in one tab switches the other tabs to that user at their next refresh.
+- **Signing in over an existing session** does not sign the previous one out on the server: its refresh token stays valid until it expires, up to 7 days later.
+- **The user on screen comes from the access token.** `/me` answers with the token's claims, not with the database, so a change of role or name shows up only after the next refresh, up to 15 minutes later.
+- **The access token outlives Sign out.** Sign out revokes the refresh token; the access token is forgotten by the tab but stays valid until it expires, up to 15 minutes later.
+- **XSS.** A script injected into the page could read the refresh token from `localStorage`. This risk is accepted for v1. Moving the refresh token to an `httpOnly` cookie is tracked in [#44](https://github.com/yorkael/Helpdesk/issues/44), and a Content Security Policy arrives with the deployment ([#14](https://github.com/yorkael/Helpdesk/issues/14)).
+- **The forbidden page.** `/tickets` is for staff and `/tickets/new` is for clients: a user who opens the other role's page gets the forbidden page and keeps the session.
+
+## Ticket list
+
+The first screen of the app, at `/tickets`, for admins and agents. Signing in sends staff there; clients land on the home page.
+
+- **The address is the state.** The page, the filters and the search live in the query string, so a reload, a shared link and Back show the same list. A value the API would reject is dropped, and the address is rewritten to match without a new history entry.
+- **Filters.** Everyone can filter by status, priority and category. An admin can also filter by any active agent. An agent only gets "Assigned to me": an address that names another agent is treated as no assignee filter, because the API would answer an empty list. The search is sent with Enter or the Search button, not while typing, and surrounding spaces are trimmed. Every change goes back to the first page. A line such as "Filtered by status Open, assigned to me" names the active filters, next to a Clear filters button.
+- **Pages** hold 20 tickets, newest first. The Previous page and Next page links keep the filters, and a page change moves the focus to the results heading.
+- **Loading.** The first page shows a skeleton only after 250 ms, so a fast answer never flashes one. On a page or filter change, the previous rows stay on screen, marked busy, until the new ones arrive.
+- **Errors.** A failed list shows "Couldn't load tickets." with a Retry button in place of the rows, and the rest of the page keeps working. If the categories or the agents fail to load, their select says so and keeps any id from the address as a "Selected category" or "Selected agent" option. The API lets every signed-in role list tickets, so it never answers `403` here today: the inline permission message is defensive and only covered by tests.
+- **Retries.** A query is retried up to three times after a server or network error, with the library's default waits of 1, 2 and 4 seconds. With the API stopped, the proxy answers `502` after about 4 seconds, so the error appears about 23 seconds after the first request.
+
+Verified by hand against the full stack in an isolated compose project, with access tokens shortened to 1 minute:
+
+- The admin, agent and client views, Sign out, and a session ended in another tab.
+- A client opening `/tickets`: the forbidden page ("You don't have access to this page"), with the session still open. The browser sent only the refresh and `/me`, and no request for tickets or categories.
+- An expired access token: the three queries got `401` and each tab made a single refresh. Every refresh in the browsers' network logs matched one token rotation in the database. With two tabs, the Web Lock serialized the refreshes and the second tab rotated the token the first one had just stored, without any reuse.
+- The API stopped: the list showed the inline error with Retry, and the category and agent selects showed their notices. Once the API was back (healthy 10.8 seconds after starting it), the list recovered without a reload.
+- The keyboard: the tab order, Enter in the search field and the arrow keys in the Status select. The page structure: the header, the `Main` navigation, the main region, the `h1`, the search form and the `h2`.
+- The layout at 375 and 320 px wide, including the header and the status chips.
+- On a filter change, the previous rows stayed on screen without a skeleton. The skeleton itself was not captured on screen; both cases are covered by tests.
+
+Known limitations:
+
+- **Clients have no ticket list.** `/tickets` gives a client the forbidden page. Their home page lists their 20 most recent tickets (see [Your tickets](#your-tickets)); an older one can be opened only by its direct address, and clients have no filters or search.
+- **Dates follow the browser.** The Created column is formatted with the browser's language and region, so the same ticket can read differently in two browsers.
+- **A lost refresh answer signs the user out everywhere.** With 15 seconds of network throttling, a refresh reached the API and rotated the token, but the browser gave up at its 15-second timeout and kept the old token. The next attempt presented it, and the API revoked every session of the user, including two unrelated ones ([#43](https://github.com/yorkael/Helpdesk/issues/43); see [Session handling](#session-handling)).
+- **A stale summary during an error.** When a reload of a list that had loaded fails, the summary keeps showing the last good result ("Showing 1–2 of 2 tickets") next to the error, and the error itself is not announced. Left for the accessibility pass.
+- **An empty result is not announced.** With no tickets, the summary is empty and "No tickets to show." is a plain heading outside any live region, so a screen reader hears nothing. Left for the accessibility pass.
+
+## Ticket detail
+
+One ticket and its comments, at `/tickets/:ticketId`, for every signed-in role. The route sits inside the sign-in guard but outside the staff guard, so a client can open it; the API decides which tickets each user may see.
+
+- **Not found.** The API answers `404` both for a ticket that does not exist and for one the user may not see, so the page shows "Ticket not found" for both and keeps the session. An id that is not a GUID gets the same page without a request to the API.
+- **Back link.** A ticket opened from the list links back to it with the same filters and page, kept in the browser's history state rather than in the address. Opened any other way (a direct link, a new tab), the link goes to `/tickets` ("Back to tickets") for staff and to the home page ("Back to home") for a client.
+- **The ticket.** The title as the page's heading, then the status, priority, category, creator, assignee ("Unassigned" if none) and creation date, and the description with its line breaks. A failed load other than `404` shows "Couldn't load this ticket." with a Retry button.
+- **Comments** come in the API's order, oldest first. An internal note carries an "Internal" badge as well as its own background, so it is not told apart by color alone. A comment's text is always shown as text, never as HTML, with the author's line breaks. The API leaves internal notes out for a client, so the page filters nothing itself. If the comments fail to load, "Couldn't load the comments." comes with its own Retry button, and the rest of the page keeps working.
+- **Adding a comment.** The form takes up to 4000 characters. An empty text, or one with only spaces, gets "Write a comment." without a request, and the text is sent without its surrounding spaces. The "Internal note" checkbox is offered only to admins and agents. A closed ticket shows "This ticket is closed, so it takes no more comments." instead of the form. Two quick submits send one request: the form guards the submit itself, not only through the button's busy state.
+- **When adding fails**, the text stays in the field, so it can be sent again or fixed. The message depends only on the status:
+
+  | Answer | Message |
+  |---|---|
+  | `400` on the text | "Write a comment of up to 4000 characters." on the field |
+  | Other `400` | "Check the comment and try again." |
+  | `403` | "You can't add internal notes." (only a client asking for one, which the form does not offer) |
+  | `404` | "This ticket is no longer available to you." |
+  | `409` | "This ticket is closed and can't take comments." |
+  | Network failure or server error | "Couldn't send your comment. Try again." |
+
+  A `403` or `404` leaves the session as it is. A failed comment is never sent again on its own: the only automatic second attempt is the API client's single retry after a `401` and a token refresh, which the API rejected before saving anything.
+- **Accessibility.** One status region under the "Comments" heading speaks for the section: "3 comments" or "No comments yet." on the first load (also when that load comes after a Retry, or from the cache), nothing on later reloads, and "Comment added." after each comment, the second one in a row too. Errors are announced as alerts. When the ticket loads, the focus moves to its title; after an empty submit or a `400` on the text, it moves to the field, and after a comment is added, back to the empty field.
+- **Fresh data.** The ticket and its comments are fetched again when the user returns to the tab, so a comment someone else added in the meantime shows up without a reload.
+- **The Checkbox primitive.** The "Internal note" box and the list's "Assigned to me" use the same `Checkbox` from `src/ui`: a native checkbox with its own drawn look, so it keeps its role, the Space key and focus. In forced-colors mode the native box comes back and the drawn check mark is hidden, so the system colors show the state. The gallery shows it unchecked, checked and with a hint.
+
+Verified by hand against the full stack in an isolated compose project:
+
+- The admin, agent and client views, including that a client sees the same public comments as an admin and none of the internal notes.
+- The keyboard, forced-colors mode and 375 and 320 px wide, on the staff view (the one with the "Internal note" box).
+- Sign out from the ticket page.
+- The session renewing itself after more than 90 seconds idle.
+- Two tabs on the same ticket: signing out in one ended the other with its notice, keeping the ticket's address for after signing in.
+- The API stopped: the error showed and the text stayed. Once the API was back, one send created exactly one comment.
+- A ticket closed by someone else: the `409` message, with the text kept and the form still on screen.
+- Returning to the tab refreshed the ticket and its comments: a comment added by someone else appeared, and a ticket closed by someone else lost its form.
+- The link back to the list, with the same filters and page.
+- The browser console showed no errors.
+
+Known limitations:
+
+- **A lost answer can duplicate a comment.** If the API saved a comment but its answer never arrived (the connection dropped), the form shows the network error and keeps the text, and pressing "Add comment" again saves a second copy: requests carry no idempotency key.
+- **A ticket closed by someone else.** After a `409`, the form stays on screen with its error until the ticket is fetched again, when the user returns to the tab or reloads the page.
+- **Stale screen reader text.** The status region keeps the text of the first load: if a ticket loaded with no comments and a later reload brings some, a screen reader in browse mode can still read "No comments yet." under "Comments (2)". The visible text is right, since that line is shown only while there are no comments. Left for the accessibility pass, with the list's two limitations above: its summary describes the previous result while a new page loads or after a failed reload, and an empty result is not announced.
+
+### Ticket actions
+
+A "Manage ticket" section between the description and the comments, where staff assign the ticket and change its status. Only admins and agents get it: a client sees nothing new, and the API answers `403` to a client who tries either change anyway. The page decides who sees the section; the API authorizes each change on its own.
+
+- **Assigning.** An admin picks one of the active agents from an "Assignee" select and presses Assign. The select always starts on "Choose an agent", never on the current assignee, so sending it is a choice; sending it empty gets "Choose an agent." without a request. An agent gets only an "Assign to me" button, and only on a ticket nobody has taken. An agent cannot reassign a ticket, and nobody can unassign one: the API has no way to send an empty assignee.
+- **Status.** The "Status" select starts on "Choose a status" and offers only the moves the API allows from the current status (see the table under [Tickets](#tickets)). A ticket with no assignee can only be closed, and the form says "Assign the ticket before starting work on it." Choosing Closed shows "A closed ticket can't be reopened, reassigned or commented on." The table is copied into the frontend so the select offers only moves that can work, but the API stays the authority and answers `409` to any other. A closed ticket shows "This ticket is closed, so it can't be changed." instead of the forms, and takes no more comments.
+- **After a change.** The ticket is fetched again, and the list is marked as stale so it is fetched again when it is next shown. Only once the ticket has been reloaded does the section say what changed ("Ticket assigned to Sam Agent.", "Ticket assigned to you.", "Status changed to Resolved."), through its own status region, which is emptied as each change is sent so the same text twice in a row is announced twice. The focus stays on the button, which remains focusable while it is busy. When the control goes away (an agent's "Assign to me" once the ticket is theirs, or the forms once the ticket is closed), the focus moves to the ticket's title. After an empty submit, it moves to the select.
+- **When a change fails**, the choice is kept for another try only while it is still one of the moves offered (for an admin assigning, one of the agents listed); otherwise the select returns to "Choose a status" (or "Choose an agent") and nothing is sent. The message, shown as an alert, depends only on the status:
+
+  | Answer | Message | Also |
+  |---|---|---|
+  | `400` on assigning | "That agent can't take tickets now. Choose another." (an agent taking a ticket: "You can't take tickets now.") | An admin's list of agents is fetched again |
+  | `400` on the status | "Check the status and try again." | |
+  | `403` | "You can't make this change." | The session stays open |
+  | `404` | "This ticket is no longer available to you." | The ticket is fetched again, and the page shows "Ticket not found" |
+  | `409` | "This ticket changed since you opened it. Check it and try again." | The ticket is fetched again, with its new status, assignee and options |
+  | Network failure or server error | "Couldn't save the change. Try again." | |
+
+- **Saved but not reloaded.** If the API saved the change but the ticket could not be fetched again, the section says "Your change was saved, but the ticket couldn't be reloaded." with a "Reload ticket" button, and announces nothing until a reload succeeds.
+- **Sending again.** Two quick submits send one request, and a failed change is never sent again on its own: the only automatic second attempt is the API client's single retry after a `401` and a token refresh, which the API rejected before saving anything. Sending it again by hand is safe: both changes are `PUT` requests, and sending the current assignee or status answers `200` without changing anything or adding to the history. Comments are different (see [Ticket detail](#ticket-detail)).
+
+Verified by hand against the full stack in an isolated compose project:
+
+- An admin assigning a ticket, reassigning it, and moving it through each status step.
+- An agent taking an unassigned ticket and moving it through to Closed, and an agent closing an unassigned ticket directly.
+- A client opening a ticket: no "Manage ticket" section.
+- An agent changing a ticket that had been assigned to another agent in the meantime: the `404`, then the "Ticket not found" page.
+- A status changed behind the page: the `409` message, then the ticket with its new status, the select back on "Choose a status" and the new options.
+- The API stopped, then the change sent again once it was back: it was saved exactly once.
+- A change saved while its reload was blocked on purpose: the "saved" alert and the Reload ticket button.
+- The layout at 375 and 320 px wide, forced-colors mode, the keyboard and where the focus lands.
+- The browser console showed no errors other than the expected ones: the failed requests while the API was stopped and the request blocked on purpose.
+
+Known limitations:
+
+- **Closing cannot be undone.** Only the hint under the select warns about it; there is no confirmation dialog.
+- **Closing discards an unsent comment.** Once the ticket is closed, the comment form is replaced by the closed message, and any text typed in it is lost.
+- **A slow confirmation with the API down.** If the API stops right after saving a change, the reload of the ticket goes through the same retries as every query, so the button stays busy for about 23 seconds (the delay measured on the ticket list) before the "saved" alert shows.
+- **A copied table of moves.** The allowed status changes are mirrored in the frontend. If the backend's rules change, the select can offer too few moves or moves that fail; the API still answers `409` to those.
+- **The concurrency conflict is not tested by hand.** Two changes saved at the same moment cannot be timed by hand, so the `409` from optimistic concurrency is covered by a backend test and by a simulated `409` in the frontend tests only.
+- **No self-assignment for admins, and no unassigning.** An admin is not an agent, so they cannot assign a ticket to themselves, and nothing can return a ticket to unassigned.
+
+### History
+
+A "History" section at the end of the ticket page, after the comments, for admins only. The API answers `403` to anyone else, so the page shows the section only to an admin and never asks for the history otherwise. As with "Manage ticket", the page decides who sees the section; the API authorizes each request on its own.
+
+- **The entries** come in the API's order, oldest first, as an ordered list. Each one shows the date and time of the change and one sentence that starts with who made it:
+
+  | Entry | Sentence |
+  |---|---|
+  | Creation | "Sam Client created the ticket." |
+  | Status change | "Alex Admin changed the status from Open to In progress." |
+  | First assignment | "Alex Admin assigned the ticket to Sam Agent." |
+  | Reassignment | "Alex Admin reassigned the ticket from Sam Agent to Kim Agent." |
+  | An assignee the API cannot name | "an unknown user" in place of the name |
+  | A field this build does not know | "Alex Admin changed Priority." |
+
+  A status this build does not know is shown as the API sent it.
+- **Names are the current ones.** The API looks the names up when the history is read, so an old entry shows the name a user has today.
+- **Comments are not part of the history.** The API records only the creation, the assignments and the status changes.
+- **After a change.** When an admin assigns the ticket or changes its status in "Manage ticket", the history is fetched again with the ticket, so the new entry appears without a reload. The section has no live region: "Manage ticket" already announces the change. A history that fails to reload does not make a saved change look unconfirmed.
+- **Loading and errors.** A skeleton shows only after 250 ms. A failed load shows "Couldn't load the history." as an alert with a Retry button, after the query's retries.
+
+## Creating a ticket
+
+A client creates a ticket at `/tickets/new`, from the "New ticket" link on their home page. Only clients get the link and the page: the route sits behind a client guard, so an admin or agent who opens the address gets the forbidden page, and the API answers `403` to staff who try anyway. The guard is UX only; the API authorizes the request on its own.
+
+- **The fields.** Title (up to 200 characters), Description (up to 4000 characters), Category and Priority. The two text fields show their limit as a hint and stop accepting input there. The categories come from the API; if they fail to load, the select says "Couldn't load the categories." and a Retry button fetches them again. The priorities (Low, Medium, High, Urgent) are a fixed list copied from the backend. The selects start on "Choose a category" and "Choose a priority", so both are deliberate choices.
+- **Checked before sending.** Every empty field gets its own error at once ("Enter a title.", "Describe the problem.", "Choose a category.", "Choose a priority.") without a request, and the focus moves to the first field with an error. A title or description with only spaces counts as empty, and both are sent without their surrounding spaces.
+- **A category no longer offered.** If the API answers that the chosen category does not exist (it was deleted after the list loaded), the field says so and the categories are fetched again. Once the new list no longer has it, the select goes back to "Choose a category", so the old choice is never sent again.
+- **Sending.** Two quick submits send one ticket: the form guards the submit itself, not only through the button's busy state. A failed ticket is never sent again on its own: the only automatic second attempt is the API client's single retry after a `401` and a token refresh, which the API rejected before saving anything.
+- **When creating fails**, everything typed stays in the form, and the focus moves to the first field the API refused. The message depends only on the status:
+
+  | Answer | Message | Also |
+  |---|---|---|
+  | `400` on the title | "Enter a title of up to 200 characters." on the field | |
+  | `400` on the description | "Describe the problem in up to 4000 characters." on the field | |
+  | `400` on the category | "That category is no longer available. Choose another." on the field | The categories are fetched again |
+  | `400` on the priority | "Choose a priority." on the field | |
+  | `400` on anything else | "Check the ticket and try again." | |
+  | `403` | "You can't create tickets." | The session stays open |
+  | Network failure or server error | "Couldn't create the ticket. Try again." | |
+
+  The messages without a field are alerts, emptied before each attempt so the same failure twice is announced twice.
+- **After creating**, the app opens the new ticket, and the ticket page moves the focus to its title. That is what says the ticket was created: there is no separate "Ticket created" message, by design. The ticket takes the form's place in the browser's history, so Back goes to the page before the form (the home page, when the form was opened from there) rather than to an empty form. The ticket lists are marked as stale, so the home page fetches them again and shows the new ticket.
+
+### Your tickets
+
+A client's home page lists their tickets under the "New ticket" link: the first page of 20, newest first, as the API sends them. Staff do not get this part; they have the [ticket list](#ticket-list).
+
+- **Each ticket** shows its title, linked to the ticket, and its status. A status this build does not know is shown as the API sent it.
+- **"Showing 20 of 29 tickets"** above the list is plain text, not a live region: the list changes only when the page loads.
+- **Loading, empty and errors.** A skeleton shows only after 250 ms. With no tickets, the page says "You have no tickets yet." A failed load shows "Couldn't load your tickets." with a Retry button in place of the list, after the query's retries.
+- **One query for both lists.** The home page uses the ticket list's own query, with the list's first page and no filters, so both share one request and one cache entry. Marking the ticket lists as stale, after a new ticket or a staff change, reaches both.
+
+Verified by hand against the full stack in an isolated compose project, for this section, [Your tickets](#your-tickets) and [History](#history):
+
+- A new client's home page: the empty state.
+- Creating a ticket with the local errors.
+- The API stopped while creating a ticket: the error, with the text kept. Once the API was back, one send created exactly one ticket.
+- Back after creating a ticket went to the home page.
+- A client with 29 tickets: "Showing 20 of 29 tickets", newest first.
+- The home page's list error with Retry, with its request blocked on purpose.
+- An admin's history, with its sentences.
+- The history fetched again after assigning, changing the status and reassigning.
+- The history's error with Retry.
+- Staff opening `/tickets/new`: the forbidden page.
+- An agent and a client opening a ticket: no History section.
+- The layout at 375 and 320 px wide, forced-colors mode and the keyboard.
+- The browser console showed no unexpected errors.
+
+Known limitations:
+
+- **A lost answer can duplicate a ticket.** If the API saved a ticket but its answer never arrived, the form shows the network error and keeps the text, and pressing "Create ticket" again creates a second ticket: requests carry no idempotency key.
+- **Staff cannot create tickets for a client.** The API lets only clients create tickets, so an admin or agent cannot open one on a customer's behalf.
+- **Copied priorities.** The four priorities are mirrored from the backend. If they change there, the form can offer a priority the API refuses or miss a new one.
+- **The history does not update live.** A change made by someone else shows up when the user returns to the tab or reloads the page.
+- **Current names, no comments.** The history shows each user's name as it is today, not as it was at the time of the change, and it leaves comments out.
+- **Leaving the form loses it.** What was typed in the form is not kept when the user leaves the page.
+- **Only the 20 most recent tickets on the home page.** A client cannot reach older tickets from home: there is no pagination, filter or search for clients.
+- **The skeleton of "Your tickets" reuses a status region.** It sits inside `LoadingRegion`, whose `role="status"` announces the loading text; that is the only live region of the list, so its error is not announced.
+
 ## Continuous integration
 
 The [CI workflow](.github/workflows/ci.yml) runs on every pull request to `main` and every push to `main`, and can also be started by hand from the Actions tab. It has two jobs, which run in parallel on `ubuntu-24.04`:
@@ -246,7 +487,7 @@ The [CI workflow](.github/workflows/ci.yml) runs on every pull request to `main`
 | Job | Steps |
 |---|---|
 | `backend` | `dotnet restore`, `dotnet build` in Release, `dotnet test` (including the Testcontainers tests, on the runner's Docker) |
-| `frontend` | `pnpm install --frozen-lockfile`, `pnpm lint`, `pnpm build` |
+| `frontend` | `pnpm install --frozen-lockfile`, `pnpm lint`, `pnpm test` (Vitest), `pnpm build` |
 
 `backend` and `frontend` are required status checks in the ruleset that protects `main`, so a pull request cannot be merged until both pass. **Do not rename these jobs:** the ruleset matches checks by name, and after a rename every pull request waits for a check that never reports. A rename has to change the ruleset at the same time.
 
@@ -264,6 +505,7 @@ dotnet test backend/Helpdesk.sln --no-build --configuration Release
 cd frontend
 pnpm install --frozen-lockfile
 pnpm lint
+pnpm test
 pnpm build
 ```
 
@@ -360,3 +602,12 @@ Known limitations, measured with Docker Desktop:
 ## License
 
 [MIT](LICENSE)
+
+### Fonts
+
+The frontend bundles two typefaces, installed from [Fontsource](https://fontsource.org/) and served by the app itself:
+
+- [Bricolage Grotesque](https://github.com/ateliertriay/bricolage), copyright 2022 The Bricolage Grotesque Project Authors, for headings.
+- [Figtree](https://github.com/erikdkennedy/figtree), copyright 2022 The Figtree Project Authors, for body text.
+
+Both are licensed under the [SIL Open Font License 1.1](https://openfontlicense.org/), not under the project's MIT license.
