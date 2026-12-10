@@ -217,6 +217,16 @@ describe('NewTicketPage', () => {
     await vi.waitFor(() => expect(router.state.historyAction).toBe('REPLACE'))
   })
 
+  it('marks the ticket lists to be fetched again once the ticket is created', async () => {
+    const user = userEvent.setup()
+    const { queryClient } = renderForm({ categories: [CATEGORIES], creates: [{ id: NEW_TICKET_ID }] })
+    queryClient.setQueryData(['tickets', { page: 1 }], { items: [], page: 1, pageSize: 20, totalCount: 0 })
+
+    await fillInAndSend(user)
+
+    await vi.waitFor(() => expect(queryClient.getQueryState(['tickets', { page: 1 }])?.isInvalidated).toBe(true))
+  })
+
   it('sends one ticket however fast it is submitted twice', async () => {
     const user = userEvent.setup()
     const { fake } = renderForm({ categories: [CATEGORIES], creates: [new Promise(() => undefined)] })

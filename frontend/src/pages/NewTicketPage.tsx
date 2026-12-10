@@ -129,6 +129,8 @@ export function NewTicketPage() {
     setFieldErrors({})
     try {
       const created = await create.mutateAsync({ title, description, categoryId: categoryChoice, priority: priorityChoice })
+      // The client's home lists the first page of their tickets, which now starts with this one.
+      void queryClient.invalidateQueries({ queryKey: ['tickets'] })
       // In place of the form, so Back does not return to it. The ticket's page moves focus to its title, which is
       // what says the ticket was created.
       void navigate(ticketLink(created.id), { replace: true })

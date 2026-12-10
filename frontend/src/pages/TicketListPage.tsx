@@ -1,14 +1,12 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useEffect, useRef } from 'react'
 import { Link, useSearchParams } from 'react-router'
-import { useApiClient, useSessionState } from '../app/session/sessionContext'
+import { useSessionState } from '../app/session/sessionContext'
 import { ApiError } from '../lib/api/ApiError'
 import type { CurrentUser } from '../lib/auth/types'
 import { formatDate } from '../lib/dates'
 import { isTicketPriority, isTicketStatus } from '../lib/ticket'
 import {
   readTicketListParams,
-  ticketListPath,
   TICKET_PAGE_SIZE,
   writeTicketListParams,
   type TicketListParams,
@@ -22,12 +20,12 @@ import { PriorityIndicator } from '../ui/PriorityIndicator'
 import { Skeleton } from '../ui/Skeleton'
 import { StatusBadge } from '../ui/StatusBadge'
 import { TicketFilters } from './TicketFilters'
+import { useTicketList } from './useTicketList'
 
 const SKELETON_ROWS = 5
 
 // The address is the only state of the list, so a reload, a shared link and Back all show the same page.
 export function TicketListPage() {
-  const api = useApiClient()
   // RequireAuth and RequireStaff only render this page for a signed-in user.
   const viewer = useSessionState((state) => state.user)!
   const [searchParams, setSearchParams] = useSearchParams()
@@ -42,12 +40,7 @@ export function TicketListPage() {
     }
   }, [normalized, searchParams, setSearchParams])
 
-  const tickets = useQuery({
-    queryKey: ['tickets', params],
-    queryFn: ({ signal }) => api.request<PagedResponse<TicketListItem>>(ticketListPath(params), { signal }),
-    // The rows of the page left stay on screen, marked busy, until the next page arrives.
-    placeholderData: keepPreviousData,
-  })
+  const tickets = useTicketList(params)
   const showSkeleton = useDelayedFlag(tickets.isPending)
 
   // After a page change, focus goes to the results, so a keyboard user does not tab through the page again.
