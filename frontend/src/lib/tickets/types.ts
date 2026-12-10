@@ -1,3 +1,5 @@
+import type { TicketPriority } from '../ticket'
+
 // GET /api/tickets as the API sends it (TicketListItem and PagedResponse in Helpdesk.Application).
 
 export interface TicketListItem {
@@ -39,6 +41,20 @@ export interface TicketComment {
 export interface NewComment {
   content: string
   isInternal: boolean
+}
+
+// POST /api/tickets (CreateTicketRequest in Helpdesk.Application). Only a client may create a ticket.
+export interface NewTicket {
+  title: string
+  description: string
+  categoryId: string
+  priority: TicketPriority
+}
+
+// The 201 answer (TicketResponse in Helpdesk.Application) has no names, so only the new ticket's id is read: its page
+// loads the ticket itself.
+export interface CreatedTicket {
+  id: string
 }
 
 // GET /api/tickets/{id}/history (TicketHistoryEntryResponse in Helpdesk.Application), a list oldest first. Values

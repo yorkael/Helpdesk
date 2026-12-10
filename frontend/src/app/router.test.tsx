@@ -29,6 +29,17 @@ vi.mock('./guards/RequireStaff', async () => {
     ),
   }
 })
+// The same for the client guard, which is RequireClient.test's.
+vi.mock('./guards/RequireClient', async () => {
+  const { Outlet } = await import('react-router')
+  return {
+    RequireClient: () => (
+      <div data-testid="client-guard">
+        <Outlet />
+      </div>
+    ),
+  }
+})
 
 function renderAt(path: string, session: AppSession) {
   render(
@@ -102,6 +113,21 @@ describe('routes', () => {
     const guard = await screen.findByTestId('staff-guard')
 
     expect(within(guard).getByRole('heading', { level: 1, name: 'Tickets' })).toBeInTheDocument()
+  })
+
+  // /tickets/new would also match tickets/:ticketId, which shows "Ticket not found" for an id that is not a GUID.
+  it('puts the new ticket form behind the client guard', async () => {
+    const fake = createFakeSession('authenticated', userWithRole('Client'))
+    // The form asks for the categories.
+    fake.request.mockImplementation(async (path) => {
+      if (path !== '/api/categories') throw new Error(`Unexpected request to ${path}`)
+      return []
+    })
+    renderAt('/tickets/new', fake.session)
+
+    const guard = await screen.findByTestId('client-guard')
+
+    expect(within(guard).getByRole('heading', { level: 1, name: 'New ticket' })).toBeInTheDocument()
   })
 
   it('lets any signed-in user open a ticket, outside the staff guard', async () => {

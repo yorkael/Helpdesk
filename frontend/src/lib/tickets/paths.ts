@@ -1,6 +1,11 @@
 import type { Role } from '../auth/types'
 import { readTicketListParams, writeTicketListParams } from './listParams'
 
+/** The API's address for creating a ticket. */
+export function createTicketPath(): string {
+  return '/api/tickets'
+}
+
 /** The API's address for one ticket. */
 export function ticketPath(ticketId: string): string {
   return `/api/tickets/${ticketId}`
