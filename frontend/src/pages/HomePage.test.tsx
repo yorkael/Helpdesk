@@ -10,10 +10,15 @@ import type { Role } from '../lib/auth/types'
 import { TICKET_STATUS_LABELS } from '../lib/ticket'
 import { readTicketListParams, ticketListPath } from '../lib/tickets/listParams'
 import { newTicketLink, ticketLink } from '../lib/tickets/paths'
+import { showingCount } from '../lib/tickets/summary'
 import type { PagedResponse, TicketListItem } from '../lib/tickets/types'
 import { LOADING_INDICATOR_DELAY_MS } from '../lib/useDelayedFlag'
 import { createFakeSession, userWithRole } from '../test/fakeSession'
+import { EmptyState } from '../ui/EmptyState'
 import { HomePage } from './HomePage'
+
+// Whether a failed list is an alert is the page's; how EmptyState announces it is EmptyState.test's.
+vi.mock('../ui/EmptyState', () => import('../test/emptyStateDouble'))
 
 type FakeRequest = ReturnType<typeof createFakeSession>['request']
 
@@ -62,6 +67,7 @@ const ticketList = () => screen.findByRole('list')
 describe('HomePage', () => {
   afterEach(() => {
     vi.useRealTimers()
+    vi.mocked(EmptyState).mockClear()
   })
 
   it('shows who is signed in and with which role', () => {
@@ -139,7 +145,10 @@ describe('HomePage', () => {
 
     await ticketList()
 
-    expect(screen.getByText('Showing 2 of 35 tickets')).toBeInTheDocument()
+    // Built with the summary's own function: summary.test checks the wording.
+    const expected = showingCount(2, 35)
+    expect(expected, 'a summary to look for').not.toBe('')
+    expect(screen.getByText(expected)).toBeInTheDocument()
   })
 
   it('says when the client has no tickets', async () => {
@@ -151,19 +160,39 @@ describe('HomePage', () => {
   it('waits before showing a skeleton, so a fast answer never flashes one', () => {
     vi.useFakeTimers()
     renderHome('Client', (request) => request.mockReturnValue(new Promise(() => undefined)))
-    const before = screen.queryByRole('status')
+    const before = screen.queryByText('Loading your tickets…')
 
     act(() => {
       vi.advanceTimersByTime(LOADING_INDICATOR_DELAY_MS)
     })
 
-    expect({ before, after: screen.getByRole('status').textContent }).toEqual({ before: null, after: 'Loading your tickets…' })
+    expect({ before, after: screen.queryByText('Loading your tickets…') !== null }).toEqual({ before: null, after: true })
+  })
+
+  // A live region that appears with its text already in it is not reliably read, so the text is plain.
+  it('says the tickets are loading in plain text, not in a live region', () => {
+    vi.useFakeTimers()
+    renderHome('Client', (request) => request.mockReturnValue(new Promise(() => undefined)))
+
+    act(() => {
+      vi.advanceTimersByTime(LOADING_INDICATOR_DELAY_MS)
+    })
+
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
 
   it('says the tickets could not load', async () => {
     renderHome('Client', (request) => request.mockRejectedValue(new ApiError(500, null)))
 
     expect(await screen.findByRole('heading', { name: "Couldn't load your tickets." })).toBeInTheDocument()
+  })
+
+  it('makes the failed list an alert', async () => {
+    renderHome('Client', (request) => request.mockRejectedValue(new ApiError(500, null)))
+
+    await screen.findByRole('button', { name: 'Retry' })
+
+    expect(vi.mocked(EmptyState).mock.lastCall![0].alert).toBe(true)
   })
 
   // The button is found by its name, not after the heading, which is the test above's.

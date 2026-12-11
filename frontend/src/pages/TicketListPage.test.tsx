@@ -14,13 +14,17 @@ import {
   type TicketListParams,
 } from '../lib/tickets/listParams'
 import { ticketLink } from '../lib/tickets/paths'
+import { showingRange, ticketCount } from '../lib/tickets/summary'
 import { createFakeSession, userWithRole } from '../test/fakeSession'
+import { EmptyState } from '../ui/EmptyState'
 import { TicketFilters } from './TicketFilters'
 import { TicketListPage } from './TicketListPage'
 
 // The controls have their own tests; here they are replaced so this file sees only what the page does with
 // the params they hand back.
 vi.mock('./TicketFilters', () => ({ TicketFilters: vi.fn<typeof TicketFilters>(() => <p>Filters</p>) }))
+// Whether an empty or failed list is an alert is the page's; how EmptyState announces it is EmptyState.test's.
+vi.mock('../ui/EmptyState', () => import('../test/emptyStateDouble'))
 
 const lastFiltersProps = () => vi.mocked(TicketFilters).mock.lastCall![0]
 
@@ -81,8 +85,11 @@ function renderListAt(path: string, answer: (request: FakeRequest) => void, view
       </SessionContext>
     </QueryClientProvider>,
   )
-  return { fake, router }
+  return { fake, router, queryClient }
 }
+
+const summary = () => screen.getByRole('status').textContent
+const lastEmptyStateProps = () => vi.mocked(EmptyState).mock.lastCall![0]
 
 type FakeRequest = ReturnType<typeof createFakeSession>['request']
 
@@ -91,6 +98,7 @@ const cellsOf = (row: HTMLElement) => within(row).getAllByRole('cell').map((cell
 describe('TicketListPage', () => {
   afterEach(() => {
     vi.useRealTimers()
+    vi.mocked(EmptyState).mockClear()
   })
 
   it('asks the API for the page and the filters in the address', async () => {
@@ -165,13 +173,66 @@ describe('TicketListPage', () => {
 
     await screen.findByText('Ticket 21')
 
-    expect(screen.getByRole('status')).toHaveTextContent('Showing 21–26 of 26 tickets')
+    // Built with the summary's own function: summary.test checks the wording.
+    const expected = showingRange(21, 26, 26)
+    expect(expected, 'a summary to look for').not.toBe('')
+    expect(summary()).toBe(expected)
   })
 
   it('says when there are no tickets', async () => {
     renderListAt('/tickets', (request) => request.mockResolvedValue(pageOf([])))
 
     expect(await screen.findByRole('heading', { name: 'No tickets to show.' })).toBeInTheDocument()
+  })
+
+  it('announces an empty result in its status region', async () => {
+    renderListAt('/tickets', (request) => request.mockResolvedValue(pageOf([])))
+
+    const expected = ticketCount(0)
+    expect(expected, 'a count to look for').not.toBe('')
+    await vi.waitFor(() => expect(summary()).toBe(expected))
+  })
+
+  it('stops describing the page it leaves while the next one loads', async () => {
+    const user = userEvent.setup()
+    renderListAt('/tickets', (request) => request.mockResolvedValueOnce(pageOf(tickets(1, 20), 1, 26)).mockReturnValueOnce(new Promise(() => undefined)))
+    await screen.findByText('Ticket 1')
+    const before = summary()
+    expect(before, 'a summary before').not.toBe('')
+
+    await user.click(screen.getByRole('link', { name: 'Next page' }))
+
+    expect(summary(), 'while the next page loads').not.toBe(before)
+  })
+
+  it('drops the summary of the last good result when a reload fails', async () => {
+    const { queryClient } = renderListAt('/tickets', (request) =>
+      request.mockResolvedValueOnce(pageOf([ticket(1)])).mockRejectedValueOnce(new ApiError(500, null)),
+    )
+    await screen.findByText('Ticket 1')
+    expect(summary(), 'a summary before').not.toBe('')
+
+    await act(() => queryClient.invalidateQueries())
+    await screen.findByRole('button', { name: 'Retry' })
+
+    expect(summary(), 'after the failed reload').toBe('')
+  })
+
+  it('makes a failed list an alert', async () => {
+    renderListAt('/tickets', (request) => request.mockRejectedValue(new ApiError(500, null)))
+
+    await screen.findByRole('button', { name: 'Retry' })
+
+    expect(lastEmptyStateProps().alert).toBe(true)
+  })
+
+  it('makes a 403 an alert', async () => {
+    renderListAt('/tickets', (request) => request.mockRejectedValue(new ApiError(403, null)))
+
+    // Not its text, which is the test above's.
+    await vi.waitFor(() => expect(EmptyState).toHaveBeenCalled())
+
+    expect(lastEmptyStateProps().alert).toBe(true)
   })
 
   it('offers the first page, with the same filters, past the last page', async () => {

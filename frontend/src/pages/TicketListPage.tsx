@@ -12,6 +12,7 @@ import {
   type TicketListParams,
 } from '../lib/tickets/listParams'
 import { ticketLink } from '../lib/tickets/paths'
+import { showingRange, ticketCount } from '../lib/tickets/summary'
 import type { PagedResponse, TicketListItem } from '../lib/tickets/types'
 import { useDelayedFlag } from '../lib/useDelayedFlag'
 import { Button } from '../ui/Button'
@@ -68,7 +69,7 @@ export function TicketListPage() {
           </h2>
           {/* oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- <output> is not exposed as a live region as reliably as an explicit role="status" */}
           <p role="status" className="text-sm text-muted">
-            {summaryOf(tickets.data, tickets.isPending)}
+            {summaryOf(tickets.data, { pending: tickets.isPending, replacing: tickets.isPlaceholderData, failed: tickets.isError })}
           </p>
         </div>
         {tickets.isPending ? (
@@ -92,16 +93,28 @@ function forViewer(params: TicketListParams, viewer: CurrentUser): TicketListPar
   return params
 }
 
-function summaryOf(response: PagedResponse<TicketListItem> | undefined, pending: boolean): string {
-  if (pending) {
+// What the list shows now, never the result before it: while the next page or filter loads, the rows on screen are
+// the previous result's (marked busy), and after a failed reload the error takes their place and speaks for itself.
+function summaryOf(
+  response: PagedResponse<TicketListItem> | undefined,
+  { pending, replacing, failed }: { pending: boolean; replacing: boolean; failed: boolean },
+): string {
+  if (pending || replacing) {
     return 'Loading tickets…'
   }
-  if (!response || response.items.length === 0) {
+  if (failed || !response) {
+    return ''
+  }
+  // With no rows to read, the region is the only place a screen reader hears that nothing matched.
+  if (response.totalCount === 0) {
+    return ticketCount(0)
+  }
+  if (response.items.length === 0) {
     return ''
   }
   const first = (response.page - 1) * response.pageSize + 1
   const last = first + response.items.length - 1
-  return `Showing ${first}–${last} of ${response.totalCount} tickets`
+  return showingRange(first, last, response.totalCount)
 }
 
 function TicketListSkeleton() {
@@ -116,20 +129,16 @@ function TicketListSkeleton() {
 
 function TicketListError({ error, retrying, onRetry }: { error: Error; retrying: boolean; onRetry: () => void }) {
   // Defensive: the API lets every signed-in role list tickets, so it does not answer 403 here today.
+  // Alerts, like every other error in the app: the rows were replaced, and a screen reader would hear nothing.
   if (error instanceof ApiError && error.status === 403) {
-    return <EmptyState title="You don't have permission to do this." />
+    return <EmptyState alert title="You don't have permission to do this." />
   }
-  return (
-    <EmptyState
-      title="Couldn't load tickets."
-      description="Check your connection and try again."
-      action={
-        <Button loading={retrying} loadingLabel="Retrying…" onClick={onRetry}>
-          Retry
-        </Button>
-      }
-    />
+  const retry = (
+    <Button loading={retrying} loadingLabel="Retrying…" onClick={onRetry}>
+      Retry
+    </Button>
   )
+  return <EmptyState alert title="Couldn't load tickets." description="Check your connection and try again." action={retry} />
 }
 
 function TicketResults({

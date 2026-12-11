@@ -3,10 +3,11 @@ import { useSessionState } from '../app/session/sessionContext'
 import { isTicketStatus } from '../lib/ticket'
 import { readTicketListParams } from '../lib/tickets/listParams'
 import { newTicketLink, ticketLink } from '../lib/tickets/paths'
+import { showingCount } from '../lib/tickets/summary'
 import { useDelayedFlag } from '../lib/useDelayedFlag'
 import { Button } from '../ui/Button'
 import { EmptyState } from '../ui/EmptyState'
-import { LoadingRegion, Skeleton } from '../ui/Skeleton'
+import { Skeleton } from '../ui/Skeleton'
 import { StatusBadge } from '../ui/StatusBadge'
 import { useTicketList } from './useTicketList'
 
@@ -36,6 +37,11 @@ export function HomePage() {
 function ClientHome() {
   const tickets = useTicketList(FIRST_PAGE)
   const showSkeleton = useDelayedFlag(tickets.isPending)
+  const retry = (
+    <Button loading={tickets.isFetching} loadingLabel="Retrying…" onClick={() => void tickets.refetch()}>
+      Retry
+    </Button>
+  )
 
   return (
     <>
@@ -51,30 +57,22 @@ function ClientHome() {
           Your tickets
         </h2>
         {tickets.isPending ? (
+          // Plain text, not a live region: a region that appears with its text already in it is not reliably read.
           showSkeleton && (
-            <LoadingRegion label="Loading your tickets…" className="flex flex-col gap-3">
+            <div className="flex flex-col gap-3">
+              <p className="text-sm text-muted">Loading your tickets…</p>
               <Skeleton className="h-10 w-full" />
               <Skeleton className="h-10 w-full" />
-            </LoadingRegion>
+            </div>
           )
         ) : tickets.isError ? (
-          <EmptyState
-            headingLevel={3}
-            title="Couldn't load your tickets."
-            description="Check your connection and try again."
-            action={
-              <Button loading={tickets.isFetching} loadingLabel="Retrying…" onClick={() => void tickets.refetch()}>
-                Retry
-              </Button>
-            }
-          />
+          // An alert, like every other error in the app: nothing else on the page changes.
+          <EmptyState alert headingLevel={3} title="Couldn't load your tickets." description="Check your connection and try again." action={retry} />
         ) : tickets.data.items.length === 0 ? (
           <EmptyState headingLevel={3} title="You have no tickets yet." />
         ) : (
           <>
-            <p className="text-sm text-muted">
-              Showing {tickets.data.items.length} of {tickets.data.totalCount} tickets
-            </p>
+            <p className="text-sm text-muted">{showingCount(tickets.data.items.length, tickets.data.totalCount)}</p>
             <ul className="flex flex-col rounded-card border border-line bg-surface">
               {tickets.data.items.map((ticket) => (
                 <li
