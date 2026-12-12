@@ -10,7 +10,7 @@ import { commentsPath } from '../lib/tickets/paths'
 import type { TicketComment } from '../lib/tickets/types'
 import { LOADING_INDICATOR_DELAY_MS } from '../lib/useDelayedFlag'
 import { createFakeSession, userWithRole } from '../test/fakeSession'
-import { TicketComments } from './TicketComments'
+import { ANNOUNCEMENT_LIFETIME_MS, TicketComments } from './TicketComments'
 
 const TICKET_ID = '00000000-0000-4000-8000-000000000001'
 
@@ -48,14 +48,17 @@ function renderComments(
   const fake = createFakeSession('authenticated', viewer)
   // Set before the first render, which already sends the request.
   answer(fake.request)
-  const view = render(
+  const tree = (ticketClosed: boolean) => (
     <QueryClientProvider client={queryClient}>
       <SessionContext value={fake.session}>
-        <TicketComments ticketId={TICKET_ID} closed={closed} viewer={viewer} />
+        <TicketComments ticketId={TICKET_ID} closed={ticketClosed} viewer={viewer} />
       </SessionContext>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   )
-  return { fake, queryClient, view }
+  const view = render(tree(closed))
+  // As the page does once the ticket reloads closed.
+  const close = () => view.rerender(tree(true))
+  return { fake, queryClient, view, close }
 }
 
 type Answer<T> = T | Error | Promise<T>
@@ -102,6 +105,11 @@ function announcer(): HTMLElement {
   expect(region).toHaveAttribute('role', 'status')
   return region!
 }
+
+// The "No comments yet." on the page, not the one in the announcer.
+const shownNoComments = () => screen.queryAllByText('No comments yet.').find((element) => element !== announcer()) ?? null
+
+const unsentComment = () => screen.queryByRole('textbox', { name: 'Your unsent comment' })
 
 describe('TicketComments', () => {
   afterEach(() => {
@@ -210,14 +218,37 @@ describe('TicketComments', () => {
     expect(changed.has(region) || changed.has(region.firstChild!)).toBe(true)
   })
 
-  it('says when there are no comments yet, on the page and to a screen reader', async () => {
+  it('says when there are no comments yet, on the page and once to a screen reader', async () => {
     renderComments((request) => request.mockResolvedValueOnce([]))
     const region = announcer()
 
     await vi.waitFor(() => expect(region).toHaveTextContent('No comments yet.'))
 
-    expect(region).not.toHaveClass('sr-only')
+    // The screen reader hears it from the region, so the text on the page is hidden from it.
+    expect(shownNoComments()).toHaveAttribute('aria-hidden', 'true')
     expect(screen.queryByRole('list')).not.toBeInTheDocument()
+  })
+
+  it('stops saying there are no comments once a reload brings some', async () => {
+    const { queryClient } = renderComments((request) => request.mockResolvedValueOnce([]).mockResolvedValueOnce([comment(1)]))
+    await vi.waitFor(() => expect(shownNoComments()).not.toBeNull())
+
+    await act(() => queryClient.invalidateQueries())
+    await screen.findByRole('article')
+
+    expect(shownNoComments()).toBeNull()
+  })
+
+  it('empties its region a while after it speaks, so browsing never finds a count out of date', async () => {
+    vi.useFakeTimers()
+    renderComments((request) => request.mockResolvedValueOnce([comment(1)]))
+    const region = announcer()
+    await vi.waitFor(() => expect(screen.getByRole('article')).toBeInTheDocument())
+    await vi.waitFor(() => expect(region.textContent).not.toBe(''))
+
+    await act(() => vi.advanceTimersByTimeAsync(ANNOUNCEMENT_LIFETIME_MS))
+
+    expect(region.textContent).toBe('')
   })
 
   it('waits before showing a skeleton, so a fast answer never flashes one', () => {
@@ -498,6 +529,60 @@ describe('TicketComments, adding a comment', () => {
     await user.click(screen.getByRole('button', { name: 'Add comment' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent("This ticket is closed and can't take comments.")
+  })
+
+  it('asks for the ticket again after a 409, so the page shows it closed', async () => {
+    const user = userEvent.setup()
+    const { queryClient } = renderComments((request) => serve(request, [[comment(1)]], [new ApiError(409, null)]))
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+
+    await user.type(commentBox(), 'Printer fixed')
+    await user.click(screen.getByRole('button', { name: 'Add comment' }))
+    await screen.findByRole('alert')
+
+    expect(invalidate.mock.calls).toEqual([[{ queryKey: ['ticket', TICKET_ID], exact: true }]])
+  })
+
+  // Closed from "Manage ticket" while the text was written, or refused with a 409 and reloaded closed.
+  it('keeps the unsent comment, read only, when the ticket closes, sent or not', async () => {
+    const user = userEvent.setup()
+    const keptOnClose = async (send: boolean) => {
+      const { close, view } = renderComments((request) => serve(request, [[comment(1)]], [new ApiError(409, null)]))
+      await user.type(commentBox(), 'Printer fixed')
+      if (send) {
+        await user.click(screen.getByRole('button', { name: 'Add comment' }))
+        await screen.findByRole('alert')
+      }
+      close()
+      const box = unsentComment() as HTMLTextAreaElement | null
+      const kept = { text: box?.value ?? null, readOnly: box?.hasAttribute('readonly') ?? null }
+      view.unmount()
+      return kept
+    }
+
+    const written = await keptOnClose(false)
+    const refused = await keptOnClose(true)
+
+    expect([written.text, refused.text], 'kept').toEqual(['Printer fixed', 'Printer fixed'])
+    expect([written.readOnly, refused.readOnly], 'read only').toEqual([true, true])
+  })
+
+  // Waits for the send to succeed, not for the box to empty or for "Comment added.": those are other tests' jobs.
+  it('keeps nothing as unsent once the comment was added', async () => {
+    const user = userEvent.setup()
+    const { queryClient, close } = renderComments((request) => serve(request, [[comment(1)], new Promise(() => undefined)], [ADDED]))
+
+    await user.type(commentBox(), 'Printer fixed')
+    await user.click(screen.getByRole('button', { name: 'Add comment' }))
+    await vi.waitFor(() =>
+      expect(queryClient.getMutationCache().getAll().map((mutation) => mutation.state.status)).toEqual(['success']),
+    )
+    // What is left of the submit handler after the mutation settles runs in microtasks, all done by the next task.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
+    close()
+
+    expect(screen.getByText('This ticket is closed, so it takes no more comments.')).toBeInTheDocument()
+    expect(unsentComment()).not.toBeInTheDocument()
   })
 
   it('offers to try again after a network failure or a server error', async () => {

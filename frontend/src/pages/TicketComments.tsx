@@ -19,6 +19,12 @@ const COMMENT_MAX_LENGTH = 4000
 
 const COMMENT_ADDED = 'Comment added.'
 
+const NO_COMMENTS = 'No comments yet.'
+
+// Long enough to be read out; after it the region is empty, so a screen reader browsing the page does not find a
+// count or a "Comment added." that may no longer be true.
+export const ANNOUNCEMENT_LIFETIME_MS = 5_000
+
 // Our own wording: the API's validation messages are written for developers. A 400 on the content can only be an
 // empty or too long text, and the form stops both before sending.
 const CONTENT_ERROR_FROM_API = `Write a comment of up to ${COMMENT_MAX_LENGTH} characters.`
@@ -72,26 +78,38 @@ export function TicketComments({ ticketId, closed, viewer }: { ticketId: string;
   const showSkeleton = useDelayedFlag(comments.isPending)
   const count = comments.data?.length
 
-  // Said once, for the first answer with data, whether it comes at once or after a Retry; a reload says nothing,
-  // including the one that follows a new comment, which says "Comment added." instead.
+  // The count is said once, for the first answer with data, whether it comes at once or after a Retry; a reload
+  // says nothing, including the one that follows a new comment, which says "Comment added." instead.
   // A live region is read when its text changes, not when it appears with text, so the region is always on the
   // page and its text is set after the answer, even one that came from the cache.
   const [announcement, setAnnouncement] = useState('')
+  const countSaid = useRef(false)
   useEffect(() => {
-    if (count !== undefined) {
-      // oxlint-disable-next-line react/set-state-in-effect -- set during render, the text would be there before the region is on the page, and a screen reader would not read it
-      setAnnouncement((said) => said || countLabel(count))
+    if (count === undefined || countSaid.current) {
+      return
     }
+    countSaid.current = true
+    // oxlint-disable-next-line react/set-state-in-effect -- set during render, the text would be there before the region is on the page, and a screen reader would not read it
+    setAnnouncement(countLabel(count))
   }, [count])
+  useEffect(() => {
+    if (announcement === '') {
+      return
+    }
+    const timer = setTimeout(() => setAnnouncement(''), ANNOUNCEMENT_LIFETIME_MS)
+    return () => clearTimeout(timer)
+  }, [announcement])
+
+  // What the user typed, kept here so it outlives the form when the ticket closes.
+  const [draft, setDraft] = useState('')
 
   return (
     <section aria-labelledby="ticket-comments" className="flex flex-col gap-4">
       <h2 id="ticket-comments" className="text-lg text-ink">
         Comments{count !== undefined && ` (${count})`}
       </h2>
-      {/* With no comments, the announcement is also what the page shows: one element, so it is not read twice. */}
       {/* oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- <output> is not exposed as a live region as reliably as an explicit role="status" */}
-      <p role="status" className={count === 0 ? 'text-sm text-muted' : 'sr-only'}>
+      <p role="status" className="sr-only">
         {announcement}
       </p>
       {comments.isPending ? (
@@ -105,24 +123,37 @@ export function TicketComments({ ticketId, closed, viewer }: { ticketId: string;
             Retry
           </Button>
         </div>
+      ) : comments.data.length === 0 ? (
+        // From the list on screen, so it goes once a reload brings comments. Hidden from screen readers, which hear
+        // it from the region above and would otherwise find it twice.
+        <p aria-hidden="true" className="text-sm text-muted">
+          {NO_COMMENTS}
+        </p>
       ) : (
-        comments.data.length > 0 && (
-          <ol className="flex flex-col gap-3">
-            {comments.data.map((comment) => (
-              <li key={comment.id}>
-                <CommentView comment={comment} />
-              </li>
-            ))}
-          </ol>
-        )
+        <ol className="flex flex-col gap-3">
+          {comments.data.map((comment) => (
+            <li key={comment.id}>
+              <CommentView comment={comment} />
+            </li>
+          ))}
+        </ol>
       )}
       {closed ? (
-        <p className="text-sm text-muted">This ticket is closed, so it takes no more comments.</p>
+        <div className="flex flex-col gap-4">
+          <p className="text-sm text-muted">This ticket is closed, so it takes no more comments.</p>
+          {/* Closed while it was being written, here or elsewhere: the text stays, to be copied. */}
+          {draft.trim() !== '' && (
+            <Field label="Your unsent comment">
+              <Textarea readOnly value={draft} />
+            </Field>
+          )}
+        </div>
       ) : (
         <CommentForm
           ticketId={ticketId}
           // The API's own rule: a client may not write an internal note.
           canWriteInternal={viewer.role !== 'Client'}
+          onDraftChange={setDraft}
           // The same text again is no change, so a second "Comment added." would go unread: it is cleared while
           // the next comment is sent, and set again once that one is added.
           onSending={() => setAnnouncement((said) => (said === COMMENT_ADDED ? '' : said))}
@@ -136,11 +167,13 @@ export function TicketComments({ ticketId, closed, viewer }: { ticketId: string;
 function CommentForm({
   ticketId,
   canWriteInternal,
+  onDraftChange,
   onSending,
   onAdded,
 }: {
   ticketId: string
   canWriteInternal: boolean
+  onDraftChange: (draft: string) => void
   onSending: () => void
   onAdded: () => void
 }) {
@@ -179,10 +212,15 @@ function CommentForm({
     try {
       await addComment.mutateAsync({ content, isInternal: data.get('isInternal') === 'on' })
       form.reset()
+      onDraftChange('')
       onAdded()
       void queryClient.invalidateQueries({ queryKey: ['ticket', ticketId, 'comments'] })
       box.focus()
     } catch (error) {
+      // The ticket closed meanwhile: reloaded, the page shows it closed, with the text kept below.
+      if (error instanceof ApiError && error.status === 409) {
+        void queryClient.invalidateQueries({ queryKey: ['ticket', ticketId], exact: true })
+      }
       // The text stays as written, so the user can send it again or fix it.
       const failure = describeFailure(error)
       setFieldError(failure.fieldError)
@@ -198,7 +236,7 @@ function CommentForm({
   return (
     <form noValidate onSubmit={(event) => void handleSubmit(event)} className="flex flex-col gap-4">
       <Field label="Add a comment" hint={`Up to ${COMMENT_MAX_LENGTH} characters.`} error={fieldError ?? undefined}>
-        <Textarea name="content" maxLength={COMMENT_MAX_LENGTH} />
+        <Textarea name="content" maxLength={COMMENT_MAX_LENGTH} onChange={(event) => onDraftChange(event.target.value)} />
       </Field>
       {canWriteInternal && <Checkbox name="isInternal" label="Internal note" hint="Only staff can see it." />}
       {message && (
@@ -215,7 +253,7 @@ function CommentForm({
 
 function countLabel(count: number): string {
   if (count === 0) {
-    return 'No comments yet.'
+    return NO_COMMENTS
   }
   return count === 1 ? '1 comment' : `${count} comments`
 }
