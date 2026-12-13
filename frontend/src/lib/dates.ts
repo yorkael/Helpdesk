@@ -1,13 +1,16 @@
+/** The interface is in English, so its dates are too, whatever the browser's language. */
+const INTERFACE_LOCALE = 'en-US'
+
 /**
- * A date as the user's browser writes it. The language and time zone are parameters only so tests can fix them:
- * the app passes neither and gets the browser's own.
+ * A date in the given language and time zone. Both are parameters only so tests can fix them: the app passes its
+ * own language and no time zone, which gives the browser's.
  */
 export function createDateFormat(locale?: string, timeZone?: string): (iso: string) => string {
   const format = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone })
   return (iso) => format.format(new Date(iso))
 }
 
-export const formatDate = createDateFormat()
+export const formatDate = createDateFormat(INTERFACE_LOCALE)
 
 /** A date and its time of day, with the same parameters as createDateFormat. */
 export function createDateTimeFormat(locale?: string, timeZone?: string): (iso: string) => string {
@@ -15,4 +18,4 @@ export function createDateTimeFormat(locale?: string, timeZone?: string): (iso: 
   return (iso) => format.format(new Date(iso))
 }
 
-export const formatDateTime = createDateTimeFormat()
+export const formatDateTime = createDateTimeFormat(INTERFACE_LOCALE)

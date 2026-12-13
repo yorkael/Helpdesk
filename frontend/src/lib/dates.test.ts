@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { createDateFormat, createDateTimeFormat, formatDate, formatDateTime } from './dates'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createDateFormat, createDateTimeFormat } from './dates'
 
 // Late on the 16th in UTC: already the 17th in Tokyo, still the 16th in the Americas.
 const LATE_ON_THE_16TH = '2026-11-16T23:30:00Z'
@@ -20,11 +20,38 @@ describe('createDateFormat', () => {
   })
 })
 
-describe('formatDate', () => {
-  it("uses the browser's language and time zone", () => {
-    const { locale, timeZone } = new Intl.DateTimeFormat().resolvedOptions()
+// A browser that is neither in English nor in UTC, wherever the tests run: what Intl uses when it is given no
+// language or no time zone. LATE_ON_THE_16TH is already the 17th there, but still the 16th in UTC.
+const BROWSER = { locale: 'de-DE', timeZone: 'Asia/Tokyo' }
 
-    expect(formatDate(LATE_ON_THE_16TH)).toBe(createDateFormat(locale, timeZone)(LATE_ON_THE_16TH))
+class BrowserDateTimeFormat extends Intl.DateTimeFormat {
+  constructor(locale?: Intl.LocalesArgument, options?: Intl.DateTimeFormatOptions) {
+    super(locale ?? BROWSER.locale, { ...options, timeZone: options?.timeZone ?? BROWSER.timeZone })
+  }
+}
+
+async function datesInTheBrowser() {
+  vi.stubGlobal('Intl', { DateTimeFormat: BrowserDateTimeFormat })
+  vi.resetModules()
+  return import('./dates')
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.resetModules()
+})
+
+describe('formatDate', () => {
+  it("writes in English, in the browser's time zone, whatever the browser's language", async () => {
+    const dates = await datesInTheBrowser()
+
+    expect({
+      browser: new Intl.DateTimeFormat().resolvedOptions().locale,
+      date: dates.formatDate(LATE_ON_THE_16TH),
+    }).toEqual({
+      browser: BROWSER.locale,
+      date: dates.createDateFormat('en-US', BROWSER.timeZone)(LATE_ON_THE_16TH),
+    })
   })
 })
 
@@ -35,9 +62,15 @@ describe('createDateTimeFormat', () => {
 })
 
 describe('formatDateTime', () => {
-  it("uses the browser's language and time zone", () => {
-    const { locale, timeZone } = new Intl.DateTimeFormat().resolvedOptions()
+  it("writes in English, in the browser's time zone, whatever the browser's language", async () => {
+    const dates = await datesInTheBrowser()
 
-    expect(formatDateTime(LATE_ON_THE_16TH)).toBe(createDateTimeFormat(locale, timeZone)(LATE_ON_THE_16TH))
+    expect({
+      browser: new Intl.DateTimeFormat().resolvedOptions().locale,
+      date: dates.formatDateTime(LATE_ON_THE_16TH),
+    }).toEqual({
+      browser: BROWSER.locale,
+      date: dates.createDateTimeFormat('en-US', BROWSER.timeZone)(LATE_ON_THE_16TH),
+    })
   })
 })
