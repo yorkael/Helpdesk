@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { createMemoryRouter, type RouteObject } from 'react-router'
+import { createMemoryRouter, matchRoutes, type RouteObject } from 'react-router'
 import { RouterProvider } from 'react-router/dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../lib/api/apiClient'
@@ -78,6 +78,25 @@ const TICKET: TicketDetail = {
 function paths(list: RouteObject[]): string[] {
   return list.flatMap((route) => [...(route.path ? [route.path] : []), ...paths(route.children ?? [])])
 }
+
+// Matched without rendering: which page an address reaches, behind the guards, is the tests below.
+describe('route titles', () => {
+  it.each([
+    ['/login', 'Sign in'],
+    ['/', 'Home'],
+    ['/tickets', 'Tickets'],
+    ['/tickets/new', 'New ticket'],
+    [`/tickets/${TICKET_ID}`, 'Ticket'],
+    ['/no-such-page', 'Page not found'],
+  ])('titles %s "%s"', (path, title) => {
+    const titles = (matchRoutes(routes, path) ?? []).flatMap(({ route }) => {
+      const handle = route.handle as { title?: string } | undefined
+      return handle?.title === undefined ? [] : [handle.title]
+    })
+
+    expect(titles).toEqual([title])
+  })
+})
 
 describe('routes', () => {
   beforeEach(() => {

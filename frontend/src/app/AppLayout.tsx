@@ -1,11 +1,42 @@
-import { Link, NavLink, Outlet } from 'react-router'
+import { useEffect, useRef } from 'react'
+import { Link, NavLink, Outlet, useLocation, useMatches } from 'react-router'
 import { STAFF_ROLES } from '../lib/auth/staff'
 import { Button } from '../ui/Button'
+import { pageTitle } from './pageTitle'
 import { useSessionManager, useSessionState } from './session/sessionContext'
 
 export function AppLayout() {
   const user = useSessionState((state) => (state.status === 'authenticated' ? state.user : null))
   const manager = useSessionManager()
+
+  const title = pageTitle(useMatches())
+  useEffect(() => {
+    document.title = title
+  }, [title])
+
+  // A new page moves focus to its heading, which a screen reader then reads, as a full page load would start
+  // from the top. Not on the first page, where focus already starts at the top, and not when only the query
+  // changes: the filters and the pages of a list stay where the user is working. The page runs its own effects
+  // first, so a page that already put focus on its heading keeps it there.
+  const { pathname } = useLocation()
+  const shownPath = useRef(pathname)
+  const main = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (pathname === shownPath.current) {
+      return
+    }
+    shownPath.current = pathname
+    const heading = main.current?.querySelector('h1')
+    if (heading) {
+      // Headings are not focusable by default; -1 lets a script focus one without making it a tab stop.
+      if (!heading.hasAttribute('tabindex')) {
+        heading.setAttribute('tabindex', '-1')
+      }
+      heading.focus()
+    } else {
+      main.current?.focus()
+    }
+  }, [pathname])
 
   return (
     <div className="flex min-h-dvh flex-col">
@@ -43,7 +74,7 @@ export function AppLayout() {
         </div>
       </header>
       {/* tabIndex -1 lets the skip link move focus here; the main region itself is not a tab stop. */}
-      <main id="main" tabIndex={-1} className="mx-auto w-full max-w-5xl flex-1 px-4 py-8 focus:outline-none sm:px-6">
+      <main ref={main} id="main" tabIndex={-1} className="mx-auto w-full max-w-5xl flex-1 px-4 py-8 focus:outline-none sm:px-6">
         <Outlet />
       </main>
     </div>

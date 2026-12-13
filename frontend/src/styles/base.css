@@ -31,6 +31,11 @@
     outline-offset: 2px;
   }
 
+  /* Focused only by script, as a page's heading after navigation: not a control, so no ring. */
+  [tabindex='-1']:focus {
+    outline: none;
+  }
+
   /* Placeholders use the subtle token: 5.00:1 on paper and 5.31:1 on surface. */
   ::placeholder {
     color: var(--color-subtle);

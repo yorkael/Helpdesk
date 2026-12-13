@@ -1,15 +1,30 @@
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useEffect, useRef } from 'react'
 import { createMemoryRouter } from 'react-router'
 import { RouterProvider } from 'react-router/dom'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createFakeSession, userWithRole } from '../test/fakeSession'
 import { AppLayout } from './AppLayout'
+import { pageTitle } from './pageTitle'
 import { SessionContext } from './session/sessionContext'
 
 // A stand-in at the layer boundary: which roles are staff is RequireStaff's rule, tested there; here only that
 // the header follows the list, whatever it holds.
 vi.mock('../lib/auth/staff', () => ({ STAFF_ROLES: ['Admin'] }))
+
+// Puts focus on its own heading once it is on the page, as the ticket page does.
+function SelfFocusingPage() {
+  const heading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => {
+    heading.current?.focus()
+  }, [])
+  return (
+    <h1 ref={heading} tabIndex={-1}>
+      Own heading
+    </h1>
+  )
+}
 
 function renderLayout(fake = createFakeSession('anonymous'), path = '/') {
   const router = createMemoryRouter(
@@ -20,6 +35,18 @@ function renderLayout(fake = createFakeSession('anonymous'), path = '/') {
         children: [
           { index: true, Component: () => <p>Page content</p> },
           { path: 'tickets', Component: () => <p>Ticket list</p> },
+          { path: 'titled', Component: () => <h1>Titled page</h1>, handle: { title: 'Titled page' } },
+          { path: 'headless', Component: () => <p>No heading here</p> },
+          {
+            path: 'filters',
+            Component: () => (
+              <>
+                <h1>Filters page</h1>
+                <input aria-label="Search" />
+              </>
+            ),
+          },
+          { path: 'self-focusing', Component: SelfFocusingPage },
         ],
       },
     ],
@@ -30,7 +57,7 @@ function renderLayout(fake = createFakeSession('anonymous'), path = '/') {
       <RouterProvider router={router} />
     </SessionContext>,
   )
-  return fake
+  return { ...fake, router }
 }
 
 describe('AppLayout', () => {
@@ -96,5 +123,65 @@ describe('AppLayout', () => {
 
     await screen.findByRole('main')
     expect(screen.queryByRole('button', { name: 'Sign out' })).not.toBeInTheDocument()
+  })
+})
+
+describe('AppLayout, the page title and focus', () => {
+  beforeEach(() => {
+    document.title = ''
+  })
+
+  it("puts the page's title in the browser tab", async () => {
+    // The wording is pageTitle's, tested there; here only that the tab gets it.
+    const expected = pageTitle([{ handle: { title: 'Titled page' } }])
+    expect(expected).not.toBe('')
+    renderLayout(undefined, '/titled')
+
+    await vi.waitFor(() => expect(document.title).toBe(expected))
+  })
+
+  it('moves focus to the heading of the page it opens', async () => {
+    const { router } = renderLayout()
+    await screen.findByText('Page content')
+
+    await act(() => router.navigate('/titled'))
+
+    expect(screen.getByRole('heading', { name: 'Titled page' })).toHaveFocus()
+  })
+
+  it('moves focus to the main landmark when the page has no heading', async () => {
+    const { router } = renderLayout()
+    await screen.findByText('Page content')
+
+    await act(() => router.navigate('/headless'))
+
+    expect(screen.getByRole('main')).toHaveFocus()
+  })
+
+  it('leaves focus alone on the first page', async () => {
+    renderLayout(undefined, '/titled')
+
+    await screen.findByRole('heading', { name: 'Titled page' })
+
+    expect(document.body).toHaveFocus()
+  })
+
+  it('leaves focus where it is when only the query changes, as filters and list pages do', async () => {
+    const { router } = renderLayout(undefined, '/filters')
+    const search = await screen.findByRole('textbox', { name: 'Search' })
+    act(() => search.focus())
+
+    await act(() => router.navigate('/filters?search=printer'))
+
+    expect(search).toHaveFocus()
+  })
+
+  it('leaves focus on a heading the page moved it to itself, as the ticket page does', async () => {
+    const { router } = renderLayout()
+    await screen.findByText('Page content')
+
+    await act(() => router.navigate('/self-focusing'))
+
+    expect(screen.getByRole('heading', { name: 'Own heading' })).toHaveFocus()
   })
 })
