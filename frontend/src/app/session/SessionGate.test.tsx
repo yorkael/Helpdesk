@@ -1,6 +1,7 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { LOADING_INDICATOR_DELAY_MS } from '../../lib/useDelayedFlag'
 import type { AppSession } from './createAppSession'
 import { createFakeSession } from '../../test/fakeSession'
 import { SessionContext } from './sessionContext'
@@ -16,12 +17,47 @@ function renderGate(session: AppSession) {
   )
 }
 
+function waitOutTheDelay() {
+  act(() => {
+    vi.advanceTimersByTime(LOADING_INDICATOR_DELAY_MS)
+  })
+}
+
 describe('SessionGate', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it('shows only a loading state while the session is restoring', () => {
+    vi.useFakeTimers()
+    renderGate(createFakeSession('restoring').session)
+    const contentBefore = screen.queryByText('Signed-in content')
+
+    waitOutTheDelay()
+
+    expect(contentBefore, 'no routes during the wait').toBeNull()
+    expect(screen.queryByText('Signed-in content'), 'no routes in the loading state').toBeNull()
+    expect(screen.queryByText('Restoring your session…') !== null, 'the loading state shows').toBe(true)
+  })
+
+  it('waits before showing the loading state, so a quick restore never flashes it', () => {
+    vi.useFakeTimers()
+    renderGate(createFakeSession('restoring').session)
+    const before = screen.queryByText('Restoring your session…')
+
+    waitOutTheDelay()
+
+    expect({ before, after: screen.queryByText('Restoring your session…') !== null }).toEqual({ before: null, after: true })
+  })
+
+  // A live region that appears with its text already in it is not reliably read, so the text is plain.
+  it('says the session is restoring in plain text, not in a live region', () => {
+    vi.useFakeTimers()
     renderGate(createFakeSession('restoring').session)
 
-    expect(screen.getByRole('status')).toHaveTextContent('Restoring your session…')
-    expect(screen.queryByText('Signed-in content')).not.toBeInTheDocument()
+    waitOutTheDelay()
+
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
 
   it('starts the restore over when the user retries after the server could not be reached', async () => {
