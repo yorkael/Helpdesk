@@ -9,8 +9,9 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   loadingLabel?: string
 }
 
+// 44 px tall on narrow screens, where the target is a finger; 40 px from sm up.
 const BASE_CLASSES =
-  'inline-grid h-10 place-items-center rounded-control px-4 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-60'
+  'inline-grid h-11 place-items-center sm:h-10 rounded-control px-4 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-60'
 
 const VARIANT_CLASSES: Record<ButtonVariant, { base: string; hover: string }> = {
   primary: { base: 'bg-primary text-on-primary', hover: 'hover:bg-primary-hover' },

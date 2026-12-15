@@ -40,9 +40,10 @@ export function Field({ label, hint, error, className, children }: FieldProps) {
 // cannot be omitted the same way: the Field's attributes are spread after the consumer's props instead.
 type ControlProps<Attributes> = Omit<Attributes, 'id'>
 
+// 16 px text on narrow screens: iOS Safari zooms the page into a focused control whose text is smaller.
 function controlClasses(invalid: boolean, ...extra: Array<string | undefined>): string {
   return cx(
-    'w-full rounded-control border bg-surface px-3 text-sm text-ink',
+    'w-full rounded-control border bg-surface px-3 text-base text-ink sm:text-sm',
     invalid ? 'border-danger' : 'border-control-line',
     ...extra,
   )
@@ -54,7 +55,7 @@ export function Input({
   ...props
 }: ControlProps<InputHTMLAttributes<HTMLInputElement>>) {
   const { invalid, attributes } = useFieldControl(ownDescribedBy)
-  return <input {...props} {...attributes} className={controlClasses(invalid, 'h-10', className)} />
+  return <input {...props} {...attributes} className={controlClasses(invalid, 'h-11 sm:h-10', className)} />
 }
 
 export function Select({
@@ -63,7 +64,7 @@ export function Select({
   ...props
 }: ControlProps<SelectHTMLAttributes<HTMLSelectElement>>) {
   const { invalid, attributes } = useFieldControl(ownDescribedBy)
-  return <select {...props} {...attributes} className={controlClasses(invalid, 'h-10', className)} />
+  return <select {...props} {...attributes} className={controlClasses(invalid, 'h-11 sm:h-10', className)} />
 }
 
 export function Textarea({

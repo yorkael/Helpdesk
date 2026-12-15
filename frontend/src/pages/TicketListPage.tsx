@@ -190,7 +190,9 @@ function TicketResults({
           <tbody>
             {response.items.map((ticket) => (
               <tr key={ticket.id} className="border-b border-line last:border-b-0">
-                <td className="px-4 py-3 font-medium">
+                {/* A minimum width, so a narrow screen scrolls the table instead of stacking the title a word per
+                    line; wrap-anywhere, unlike break-words, also keeps a long word from widening the column. */}
+                <td className="min-w-48 px-4 py-3 font-medium wrap-anywhere">
                   {/* The query the rows came from, so the ticket page links back to this same list. */}
                   <Link
                     to={ticketLink(ticket.id)}
