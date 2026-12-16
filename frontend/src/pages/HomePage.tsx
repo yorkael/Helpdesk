@@ -48,7 +48,7 @@ function ClientHome() {
       {/* A link, not a button: it leads to a page. */}
       <Link
         to={newTicketLink()}
-        className="mt-6 inline-grid h-10 place-items-center rounded-control bg-primary px-4 text-sm font-semibold text-on-primary hover:bg-primary-hover"
+        className="mt-6 inline-grid h-11 place-items-center rounded-control bg-primary px-4 text-sm font-semibold text-on-primary hover:bg-primary-hover sm:h-10"
       >
         New ticket
       </Link>
