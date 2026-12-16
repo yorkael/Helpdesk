@@ -293,7 +293,9 @@ The first screen of the app, at `/tickets`, for admins and agents. Signing in se
 - **Filters.** Everyone can filter by status, priority and category. An admin can also filter by any active agent. An agent only gets "Assigned to me": an address that names another agent is treated as no assignee filter, because the API would answer an empty list. The search is sent with Enter or the Search button, not while typing, and surrounding spaces are trimmed. Every change goes back to the first page. A line such as "Filtered by status Open, assigned to me" names the active filters, next to a Clear filters button.
 - **Pages** hold 20 tickets, newest first. The Previous page and Next page links keep the filters, and a page change moves the focus to the results heading.
 - **Loading.** The first page shows a skeleton only after 250 ms, so a fast answer never flashes one. On a page or filter change, the previous rows stay on screen, marked busy, until the new ones arrive.
-- **Errors.** A failed list shows "Couldn't load tickets." with a Retry button in place of the rows, and the rest of the page keeps working. If the categories or the agents fail to load, their select says so and keeps any id from the address as a "Selected category" or "Selected agent" option. The API lets every signed-in role list tickets, so it never answers `403` here today: the inline permission message is defensive and only covered by tests.
+- **The summary** next to the Results heading is a status region. It describes what the list shows now, never the previous result: "Loading tickets…" while a page or filter loads, even with the previous rows still on screen; nothing after a failed load, where the error speaks instead; "0 tickets" when nothing matches; otherwise the rows by position, such as "Showing 21–26 of 26 tickets", or "Showing 1 of 1 ticket" for a single one.
+- **Narrow screens.** The table scrolls sideways inside its own frame, and the title column keeps a minimum width, with long words wrapped. The Created column shows from the `sm` breakpoint (640 px) up, Category and Assigned to from `md` (768 px), and Created by from `lg` (1024 px); on narrower screens the creator is on the ticket page.
+- **Errors.** A failed list shows "Couldn't load tickets." with a Retry button in place of the rows, as an alert (its title and description, not the button), and the rest of the page keeps working. If the categories or the agents fail to load, their select says so and keeps any id from the address as a "Selected category" or "Selected agent" option. The API lets every signed-in role list tickets, so it never answers `403` here today: the inline permission message is defensive and only covered by tests.
 - **Retries.** A query is retried up to three times after a server or network error, with the library's default waits of 1, 2 and 4 seconds. With the API stopped, the proxy answers `502` after about 4 seconds, so the error appears about 23 seconds after the first request.
 
 Verified by hand against the full stack in an isolated compose project, with access tokens shortened to 1 minute:
@@ -309,10 +311,7 @@ Verified by hand against the full stack in an isolated compose project, with acc
 Known limitations:
 
 - **Clients have no ticket list.** `/tickets` gives a client the forbidden page. Their home page lists their 20 most recent tickets (see [Your tickets](#your-tickets)); an older one can be opened only by its direct address, and clients have no filters or search.
-- **Dates follow the browser.** The Created column is formatted with the browser's language and region, so the same ticket can read differently in two browsers.
 - **A lost refresh answer signs the user out everywhere.** With 15 seconds of network throttling, a refresh reached the API and rotated the token, but the browser gave up at its 15-second timeout and kept the old token. The next attempt presented it, and the API revoked every session of the user, including two unrelated ones ([#43](https://github.com/yorkael/Helpdesk/issues/43); see [Session handling](#session-handling)).
-- **A stale summary during an error.** When a reload of a list that had loaded fails, the summary keeps showing the last good result ("Showing 1–2 of 2 tickets") next to the error, and the error itself is not announced. Left for the accessibility pass.
-- **An empty result is not announced.** With no tickets, the summary is empty and "No tickets to show." is a plain heading outside any live region, so a screen reader hears nothing. Left for the accessibility pass.
 
 ## Ticket detail
 
@@ -322,7 +321,7 @@ One ticket and its comments, at `/tickets/:ticketId`, for every signed-in role. 
 - **Back link.** A ticket opened from the list links back to it with the same filters and page, kept in the browser's history state rather than in the address. Opened any other way (a direct link, a new tab), the link goes to `/tickets` ("Back to tickets") for staff and to the home page ("Back to home") for a client.
 - **The ticket.** The title as the page's heading, then the status, priority, category, creator, assignee ("Unassigned" if none) and creation date, and the description with its line breaks. A failed load other than `404` shows "Couldn't load this ticket." with a Retry button.
 - **Comments** come in the API's order, oldest first. An internal note carries an "Internal" badge as well as its own background, so it is not told apart by color alone. A comment's text is always shown as text, never as HTML, with the author's line breaks. The API leaves internal notes out for a client, so the page filters nothing itself. If the comments fail to load, "Couldn't load the comments." comes with its own Retry button, and the rest of the page keeps working.
-- **Adding a comment.** The form takes up to 4000 characters. An empty text, or one with only spaces, gets "Write a comment." without a request, and the text is sent without its surrounding spaces. The "Internal note" checkbox is offered only to admins and agents. A closed ticket shows "This ticket is closed, so it takes no more comments." instead of the form. Two quick submits send one request: the form guards the submit itself, not only through the button's busy state.
+- **Adding a comment.** The form takes up to 4000 characters. An empty text, or one with only spaces, gets "Write a comment." without a request, and the text is sent without its surrounding spaces. The "Internal note" checkbox is offered only to admins and agents. A closed ticket shows "This ticket is closed, so it takes no more comments." instead of the form. If it closed while a comment was being written, from "Manage ticket" on the same page or by someone else (found out through a `409`), the text stays below that message as "Your unsent comment", read only, so it can be copied. Two quick submits send one request: the form guards the submit itself, not only through the button's busy state.
 - **When adding fails**, the text stays in the field, so it can be sent again or fixed. The message depends only on the status:
 
   | Answer | Message |
@@ -331,11 +330,11 @@ One ticket and its comments, at `/tickets/:ticketId`, for every signed-in role. 
   | Other `400` | "Check the comment and try again." |
   | `403` | "You can't add internal notes." (only a client asking for one, which the form does not offer) |
   | `404` | "This ticket is no longer available to you." |
-  | `409` | "This ticket is closed and can't take comments." |
+  | `409` | "This ticket is closed and can't take comments." The ticket is fetched again, so the page shows it closed |
   | Network failure or server error | "Couldn't send your comment. Try again." |
 
   A `403` or `404` leaves the session as it is. A failed comment is never sent again on its own: the only automatic second attempt is the API client's single retry after a `401` and a token refresh, which the API rejected before saving anything.
-- **Accessibility.** One status region under the "Comments" heading speaks for the section: "3 comments" or "No comments yet." on the first load (also when that load comes after a Retry, or from the cache), nothing on later reloads, and "Comment added." after each comment, the second one in a row too. Errors are announced as alerts. When the ticket loads, the focus moves to its title; after an empty submit or a `400` on the text, it moves to the field, and after a comment is added, back to the empty field.
+- **Accessibility.** One status region under the "Comments" heading speaks for the section: "3 comments" or "No comments yet." on the first load (also when that load comes after a Retry, or from the cache), nothing on later reloads, and "Comment added." after each comment, the second one in a row too. The region empties 5 seconds after it speaks, so it never holds a count that has gone out of date. The visible "No comments yet." follows the comments on screen, so it goes as soon as a reload brings some; it is hidden from screen readers, which get it from the region. Errors are announced as alerts. When the ticket loads, the focus moves to its title; after an empty submit or a `400` on the text, it moves to the field, and after a comment is added, back to the empty field.
 - **Fresh data.** The ticket and its comments are fetched again when the user returns to the tab, so a comment someone else added in the meantime shows up without a reload.
 - **The Checkbox primitive.** The "Internal note" box and the list's "Assigned to me" use the same `Checkbox` from `src/ui`: a native checkbox with its own drawn look, so it keeps its role, the Space key and focus. In forced-colors mode the native box comes back and the drawn check mark is hidden, so the system colors show the state. The gallery shows it unchecked, checked and with a hint.
 
@@ -347,7 +346,7 @@ Verified by hand against the full stack in an isolated compose project:
 - The session renewing itself after more than 90 seconds idle.
 - Two tabs on the same ticket: signing out in one ended the other with its notice, keeping the ticket's address for after signing in.
 - The API stopped: the error showed and the text stayed. Once the API was back, one send created exactly one comment.
-- A ticket closed by someone else: the `409` message, with the text kept and the form still on screen.
+- A ticket closed by someone else: the `409` message, with the text kept. What follows the `409` changed later: see [Accessibility and layout](#accessibility-and-layout).
 - Returning to the tab refreshed the ticket and its comments: a comment added by someone else appeared, and a ticket closed by someone else lost its form.
 - The link back to the list, with the same filters and page.
 - The browser console showed no errors.
@@ -355,8 +354,7 @@ Verified by hand against the full stack in an isolated compose project:
 Known limitations:
 
 - **A lost answer can duplicate a comment.** If the API saved a comment but its answer never arrived (the connection dropped), the form shows the network error and keeps the text, and pressing "Add comment" again saves a second copy: requests carry no idempotency key.
-- **A ticket closed by someone else.** After a `409`, the form stays on screen with its error until the ticket is fetched again, when the user returns to the tab or reloads the page.
-- **Stale screen reader text.** The status region keeps the text of the first load: if a ticket loaded with no comments and a later reload brings some, a screen reader in browse mode can still read "No comments yet." under "Comments (2)". The visible text is right, since that line is shown only while there are no comments. Left for the accessibility pass, with the list's two limitations above: its summary describes the previous result while a new page loads or after a failed reload, and an empty result is not announced.
+- **"No comments yet." is in the region only for 5 seconds.** The visible line is hidden from screen readers and the region empties after 5 seconds, so from then on a screen reader in browse mode finds only the heading "Comments (0)". This follows from the code; it was not checked with a screen reader.
 
 ### Ticket actions
 
@@ -394,7 +392,6 @@ Verified by hand against the full stack in an isolated compose project:
 Known limitations:
 
 - **Closing cannot be undone.** Only the hint under the select warns about it; there is no confirmation dialog.
-- **Closing discards an unsent comment.** Once the ticket is closed, the comment form is replaced by the closed message, and any text typed in it is lost.
 - **A slow confirmation with the API down.** If the API stops right after saving a change, the reload of the ticket goes through the same retries as every query, so the button stays busy for about 23 seconds (the delay measured on the ticket list) before the "saved" alert shows.
 - **A copied table of moves.** The allowed status changes are mirrored in the frontend. If the backend's rules change, the select can offer too few moves or moves that fail; the API still answers `409` to those.
 - **The concurrency conflict is not tested by hand.** Two changes saved at the same moment cannot be timed by hand, so the `409` from optimistic concurrency is covered by a backend test and by a simulated `409` in the frontend tests only.
@@ -449,8 +446,8 @@ A client creates a ticket at `/tickets/new`, from the "New ticket" link on their
 A client's home page lists their tickets under the "New ticket" link: the first page of 20, newest first, as the API sends them. Staff do not get this part; they have the [ticket list](#ticket-list).
 
 - **Each ticket** shows its title, linked to the ticket, and its status. A status this build does not know is shown as the API sent it.
-- **"Showing 20 of 29 tickets"** above the list is plain text, not a live region: the list changes only when the page loads.
-- **Loading, empty and errors.** A skeleton shows only after 250 ms. With no tickets, the page says "You have no tickets yet." A failed load shows "Couldn't load your tickets." with a Retry button in place of the list, after the query's retries.
+- **"Showing 20 of 29 tickets"** above the list, or "Showing 1 of 1 ticket" for a single one, is plain text, not a live region: the list changes only when the page loads.
+- **Loading, empty and errors.** After 250 ms, a skeleton shows with the plain text "Loading your tickets…", outside any live region. With no tickets, the page says "You have no tickets yet." A failed load shows "Couldn't load your tickets." with a Retry button in place of the list, as an alert, after the query's retries.
 - **One query for both lists.** The home page uses the ticket list's own query, with the list's first page and no filters, so both share one request and one cache entry. Marking the ticket lists as stale, after a new ticket or a staff change, reaches both.
 
 Verified by hand against the full stack in an isolated compose project, for this section, [Your tickets](#your-tickets) and [History](#history):
@@ -478,7 +475,49 @@ Known limitations:
 - **Current names, no comments.** The history shows each user's name as it is today, not as it was at the time of the change, and it leaves comments out.
 - **Leaving the form loses it.** What was typed in the form is not kept when the user leaves the page.
 - **Only the 20 most recent tickets on the home page.** A client cannot reach older tickets from home: there is no pagination, filter or search for clients.
-- **The skeleton of "Your tickets" reuses a status region.** It sits inside `LoadingRegion`, whose `role="status"` announces the loading text; that is the only live region of the list, so its error is not announced.
+
+## Accessibility and layout
+
+What applies across the pages, on top of what each section above describes.
+
+- **Page titles.** Each route names itself in the browser tab as "page - Helpdesk": "Sign in", "Home", "Tickets", "New ticket", "Ticket" and "Page not found". The ticket page's title is fixed; it does not carry the ticket's own title. The favicon is a ticket on the primary color.
+- **Focus after navigating.** When the path changes, the focus moves to the new page's `h1`, or to the main region when the page has none, so the next Tab starts on the new page. It stays where it is on the first page, when only the query changes (the ticket list's filters and pages), and when the page has already moved it to its own heading, as the ticket page does. An element that only takes the focus from a script, such as those headings, shows no focus ring.
+- **Before the app loads.** Until the script runs, the page shows "Loading Helpdesk…", styled inline, which the app's first render replaces. While a saved session is restored, the page shows nothing for the first 250 ms, then "Restoring your session…" with a skeleton.
+- **Loading text.** The session restore and "Your tickets" show their loading text as plain text, outside any live region. The other loading states (the ticket, its comments and its history) keep their text inside a status region that appears with the text already in it. The ticket list says it is loading in its summary.
+- **Dates** are written in English (en-US), the interface's language, in the browser's time zone, whatever language the browser uses.
+- **Touch and small screens.** Below the `sm` breakpoint (640 px), the classes make buttons, inputs, selects and the home page's "New ticket" link 44 px tall instead of 40 px, and give inputs, selects and text areas 16 px text instead of 14 px, the size below which iOS Safari zooms into a focused field. The "New ticket" link was measured in the browser's developer tools: 44 px tall at 375 px wide and 40 px at 700 px. The other heights and the text sizes come from the classes; they were not measured on screen.
+
+### Motion
+
+- **Buttons** scale down to 97% while pressed with a pointer, over 140 ms, and only when the system allows motion. Keyboard activation is not animated.
+- **Skeletons** pulse, and stand still when the system asks for reduced motion.
+- **A safety net.** Under reduced motion, a global rule switches off every CSS animation and smooth scrolling, including any a component does not stop itself. It does not touch transitions: the button's press already runs only when motion is allowed.
+
+Nothing else moves: hover colors change at once, and there are no animated popovers or dialogs.
+
+Verified by hand against the full stack in an isolated compose project:
+
+- A comment being written when someone else closed the ticket: the `409` message, then the ticket fetched again and shown closed, with the text kept below as "Your unsent comment", read only.
+- A ticket closed from "Manage ticket" with a comment written: the same read-only text.
+- "No comments yet." going away when a return to the tab brought a comment added by someone else.
+- The ticket list: "Loading tickets…" in the summary while a page loaded under network throttling, the error with Retry with its request blocked on purpose, a filter with no results, and a search with a single result, in the singular.
+- The home page: a client with no tickets, a client with more than 20 ("Showing 20 of N tickets") and a client with one ("Showing 1 of 1 ticket").
+- The ticket list, the new ticket form and the ticket page at 375 and 320 px wide: nothing ran off the screen. The checkbox in forced-colors mode.
+- A slow network: "Loading Helpdesk…" before the script, then "Restoring your session…", then the page, on a reload with a saved session. That the text waits 250 ms is pinned by tests, not timed by hand.
+- The tab title of each page and the favicon. The focus on the page's `h1` after navigating, the filters keeping the focus, and the focus on the ticket's title after creating one.
+- A browser set to Spanish: the dates in English, at local time.
+- The browser console showed no unexpected errors. The `401` responses in it were expected: that compose project gives the access token a short lifetime, so the app renewed it and repeated the request.
+
+Checked from the command line, outside compose: the image built from `frontend/Dockerfile` alone runs as a non-root user, listens on port 8080 and answers both `/` and a deep link such as `/tickets/x` with the app.
+
+Known limitations:
+
+- **No screen reader was used.** What a screen reader says for the live regions, the alerts and the moved focus is described from the code, not measured. That includes whether the `409` alert of a comment is read in full while the form gives way to the closed message (`src/pages/TicketComments.tsx`), and how the status regions that appear with their loading text already in them are read (`src/ui/Skeleton.tsx`).
+- **The tab title of a page the user may not open.** The title comes from the route, not from what its guard shows, so a client who opens `/tickets` gets "Tickets - Helpdesk" above the forbidden page (`src/app/router.ts`, `src/app/pageTitle.ts`).
+- **One title for every ticket.** Every ticket page is "Ticket - Helpdesk", so several open tickets cannot be told apart by their tabs (`src/app/router.ts`).
+- **A blank moment during a session restore.** The app's first render replaces "Loading Helpdesk…", and the restore shows nothing for its first 250 ms, so the page can stay empty for up to that long (`src/app/session/SessionGate.tsx`). This follows from the code; it was not timed by hand.
+- **The iOS zoom was not tried.** The 16 px text is meant to stop iOS Safari zooming into a focused field; no iOS device was used to check it.
+- **Only one height was measured.** The 44 px of the buttons, inputs and selects come from their classes (`src/ui/Button.tsx`, `src/ui/Field.tsx`) and were not measured on screen. The "New ticket" link is the one height measured on screen.
 
 ## Continuous integration
 
