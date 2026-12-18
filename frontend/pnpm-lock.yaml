@@ -176,10 +176,10 @@ importers:
         specifier: 5.104.1
         version: 5.104.1(react@19.3.0)
       react:
-        specifier: ^19.2.8
+        specifier: 19.3.0
         version: 19.3.0
       react-dom:
-        specifier: ^19.2.8
+        specifier: 19.3.0
         version: 19.3.0(react@19.3.0)
       react-router:
         specifier: 8.4.0
@@ -189,7 +189,7 @@ importers:
         version: 5.0.15(@types/react@19.3.0)(react@19.3.0)
     devDependencies:
       '@tailwindcss/vite':
-        specifier: ^4.3.3
+        specifier: 4.3.3
         version: 4.3.3(vite@8.3.2(@types/node@24.19.1)(jiti@2.7.0))
       '@testing-library/dom':
         specifier: 10.4.2
@@ -204,31 +204,31 @@ importers:
         specifier: 14.6.7
         version: 14.6.7(@testing-library/dom@10.4.2)
       '@types/node':
-        specifier: ^24.13.3
+        specifier: 24.19.1
         version: 24.19.1
       '@types/react':
-        specifier: ^19.2.18
+        specifier: 19.3.0
         version: 19.3.0
       '@types/react-dom':
-        specifier: ^19.2.7
+        specifier: 19.3.0
         version: 19.3.0(@types/react@19.3.0)
       '@vitejs/plugin-react':
-        specifier: ^6.1.1
+        specifier: 6.1.1
         version: 6.1.1(vite@8.3.2(@types/node@24.19.1)(jiti@2.7.0))
       jsdom:
         specifier: 30.1.2
         version: 30.1.2
       oxlint:
-        specifier: ^1.81.0
+        specifier: 1.86.0
         version: 1.86.0
       tailwindcss:
-        specifier: ^4.3.3
+        specifier: 4.3.3
         version: 4.3.3
       typescript:
-        specifier: ~6.0.2
+        specifier: 6.0.3
         version: 6.0.3
       vite:
-        specifier: ^8.3.0
+        specifier: 8.3.2
         version: 8.3.2(@types/node@24.19.1)(jiti@2.7.0)
       vitest:
         specifier: 5.0.3
