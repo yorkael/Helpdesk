@@ -1,6 +1,6 @@
 name: CI
 
-# No path filters: the job names below are required checks on main, and a check that never runs blocks the merge.
+# No path filters: backend and frontend are required checks on main, and a check that never runs blocks the merge.
 on:
   push:
     branches: [main]
@@ -17,7 +17,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Job names are the contexts of the required checks: renaming one leaves main waiting for a check that never reports.
+  # The names of backend and frontend are the contexts of the required checks: renaming one leaves main waiting for a
+  # check that never reports.
   backend:
     name: backend
     # Same Ubuntu release as the -noble images in backend/Dockerfile; ubuntu-latest moves without notice.
@@ -77,3 +78,55 @@ jobs:
       - run: pnpm test
 
       - run: pnpm build
+
+  # Not a required check. Builds the images from the Dockerfiles and starts the whole stack with compose, as
+  # `docker compose up` does locally, then checks the API, the web server and that the web container is not root.
+  # The end-to-end tests do not run here.
+  stack:
+    name: stack
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      COMPOSE_PROJECT_NAME: helpdesk-ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # New random secrets for this run only, masked before any step could print them.
+      - name: Write the env file
+        run: |
+          postgres_password="$(openssl rand -hex 24)"
+          signing_key="$(openssl rand -base64 48 | tr -d '\n')"
+          echo "::add-mask::$postgres_password"
+          echo "::add-mask::$signing_key"
+          {
+            echo "POSTGRES_DB=helpdesk"
+            echo "POSTGRES_USER=helpdesk"
+            echo "POSTGRES_PASSWORD=$postgres_password"
+            echo "Jwt__SigningKey=$signing_key"
+          } > "$RUNNER_TEMP/stack.env"
+
+      # --wait returns once db, api and web are healthy or running and migrate has exited with 0.
+      - name: Start the stack
+        run: docker compose --env-file "$RUNNER_TEMP/stack.env" up --build --wait --wait-timeout 300
+
+      - name: Check the API and the web server
+        run: |
+          curl --fail --silent --show-error http://127.0.0.1:8080/health | grep --quiet --line-regexp Healthy
+          # web has no healthcheck, so --wait returns as soon as its container runs, maybe before nginx listens.
+          for path in / /tickets/x; do
+            curl --fail --silent --show-error --retry 10 --retry-delay 2 --retry-connrefused \
+              "http://127.0.0.1:8081$path" | grep --quiet 'Loading Helpdesk'
+          done
+          web_uid="$(docker compose --env-file "$RUNNER_TEMP/stack.env" exec -T web id -u)"
+          echo "web runs as uid $web_uid"
+          test "$web_uid" != 0
+
+      - if: failure()
+        name: Show the stack's logs
+        run: docker compose --env-file "$RUNNER_TEMP/stack.env" logs --no-color
+
+      - if: always()
+        name: Stop the stack
+        run: docker compose --env-file "$RUNNER_TEMP/stack.env" down --volumes
