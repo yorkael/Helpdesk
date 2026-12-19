@@ -312,6 +312,16 @@ Known limitations:
 
 - **Clients have no ticket list.** `/tickets` gives a client the forbidden page. Their home page lists their 20 most recent tickets (see [Your tickets](#your-tickets)); an older one can be opened only by its direct address, and clients have no filters or search.
 - **A lost refresh answer signs the user out everywhere.** With 15 seconds of network throttling, a refresh reached the API and rotated the token, but the browser gave up at its 15-second timeout and kept the old token. The next attempt presented it, and the API revoked every session of the user, including two unrelated ones ([#43](https://github.com/yorkael/Helpdesk/issues/43); see [Session handling](#session-handling)).
+- **A filter shows its previous value for a moment.** Right after a filter changes, its control can show the previous value for 1 to 3 animation frames before the new one; the address already holds the new value, and the final value was right every time. Measured in headless Chromium with a temporary diagnostic that is not part of the repository, 20 changes per row, in the second of two runs (the first showed the same pattern, with up to 103 ms for the select on the slowed-down CPU):
+
+  | Control | CPU | Changes that showed the previous value | Longest |
+  |---|---|---|---|
+  | "Assigned to me" | normal | 20 of 20 | 18 ms |
+  | "Assigned to me" | slowed down 4 times | 20 of 20 | 41 ms |
+  | Status select | normal | 6 of 20 | 22 ms |
+  | Status select | slowed down 4 times | 20 of 20 | 51 ms |
+
+  The filters take their value from the address (`src/pages/TicketFilters.tsx`). The likely cause is that React Router applies each new address inside a React transition, so React restores the control's previous value until the transition commits. That was read in the library's code; it was not confirmed by turning the transition off.
 
 ## Ticket detail
 
@@ -518,6 +528,42 @@ Known limitations:
 - **A blank moment during a session restore.** The app's first render replaces "Loading Helpdesk…", and the restore shows nothing for its first 250 ms, so the page can stay empty for up to that long (`src/app/session/SessionGate.tsx`). This follows from the code; it was not timed by hand.
 - **The iOS zoom was not tried.** The 16 px text is meant to stop iOS Safari zooming into a focused field; no iOS device was used to check it.
 - **Only one height was measured.** The 44 px of the buttons, inputs and selects come from their classes (`src/ui/Button.tsx`, `src/ui/Field.tsx`) and were not measured on screen. The "New ticket" link is the one height measured on screen.
+
+## End-to-end tests
+
+Browser tests of the whole stack, written with [Playwright](https://playwright.dev/) in `e2e/`, which has its own `package.json` and lockfile. They run only on a developer's machine: the CI workflow does not run them. Docker must be running. From the repository root, in Windows PowerShell:
+
+```powershell
+powershell -NoProfile -File e2e/run.ps1             # every test file
+powershell -NoProfile -File e2e/run.ps1 -Spec auth  # only the files whose name contains "auth"
+```
+
+- **A throwaway stack.** Each run starts the full Docker Compose stack as its own project, `helpdesk-e2e`, with no published ports, a new database and new random secrets. The script checks the project's name before it creates or removes anything, waits up to 60 seconds for `/health` and the app, and when the run ends, pass or fail, removes the project's containers, volumes and the images it built. It also cleans up after a run that was interrupted.
+- **The tests run in a container** on the compose network, from the official Playwright image for the same Playwright version, and reach the app and the API through nginx, as a browser does. The test sources are mounted read only. The container installs the pnpm version named in `e2e/package.json`, installs with the lockfile and type checks before running.
+- **Node.js 26.14.0.** That is the version the Playwright image comes with. The frontend is built with Node.js 24.21.0 (`frontend/.nvmrc`), in its own image; the end-to-end tests only drive a browser and call the API, so they never build the frontend with Node.js 26.
+- **Accounts and data.** Each run registers its own accounts through the API (two clients, two agents and an admin) and promotes the staff ones in the database. Each test that needs tickets makes its own through the API, with a token unique to the run in their titles, so a search or a filter finds only that test's tickets and no test relies on another test's data. No account, password or id is stored in the repository.
+- **Chromium runs without its sandbox.** Docker's default seccomp profile blocks the user namespaces Chromium's sandbox needs, so the browser cannot start with it. That is acceptable only because the browser loads nothing but this app: every browser context aborts any request to another origin and fails the test that made it (`e2e/src/test.ts`, checked by `origin-guard.spec.ts`), and the container runs as a non-root user, publishes no port and gets no added capabilities.
+- **Reports and traces** go to a temporary folder outside the repository, which is deleted when every test passes and kept when one fails. A trace can record what was typed, the run's password included, so traces are not shared, even though the accounts disappear with the run's database.
+
+| File | What it checks |
+|---|---|
+| `auth.spec.ts` | Each role's landing page, a reload, signing out, a page asked for before signing in, and signing out in another tab |
+| `forbidden.spec.ts` | The forbidden page for a client on the ticket list and for staff on the new ticket form, and a client who cannot reach another client's ticket |
+| `create-ticket.spec.ts` | The form's local errors and focus, the new ticket's page with its title focused, and Back to the home page that lists it |
+| `ticket-list.spec.ts` | A search across two pages kept in the address, a status filter named and cleared, a single result in the singular, and an agent's "Assigned to me" |
+| `comments.spec.ts` | An empty comment, a client's comment, an agent's internal note, and a client who never sees internal notes |
+| `agent-actions.spec.ts` | An agent taking a ticket and moving it to In progress and Resolved; no history for a client or an agent |
+| `admin-actions.spec.ts` | An admin assigning, reassigning and closing a ticket, with each step in the history |
+| `closed-race.spec.ts` | A comment sent after someone else closed the ticket: the `409`, and its text kept below, read only |
+| `origin-guard.spec.ts` | That the browser can reach the app and no other origin |
+
+Not covered:
+
+- Browsers other than Chromium, narrow screens, forced-colors mode, the keyboard order, and screen readers.
+- The network or the API failing, slow answers and retries.
+- A session refreshed after its access token expires, and the refresh token race of [#43](https://github.com/yorkael/Helpdesk/issues/43).
+- The `409` and `404` races of "Manage ticket", and the "saved but not reloaded" case.
+- The moment a filter shows its previous value (see [Ticket list](#ticket-list)): the tests wait for the final value.
 
 ## Continuous integration
 
