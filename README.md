@@ -4,7 +4,7 @@
 
 A support ticket system built as a public portfolio project: a layered ASP.NET Core backend and a React frontend.
 
-**Status:** Sprint 3 in progress. The backend API covers authentication, tickets, assignment, status changes, comments and audit history, and the whole stack (PostgreSQL, migrations, API and frontend) runs with Docker Compose. Every pull request is built and tested by GitHub Actions. Still to come in Sprint 3: the frontend UI and deployment.
+**Status:** Sprint 3 in progress. The backend API covers authentication, tickets, assignment, status changes, comments and audit history, and the whole stack (PostgreSQL, migrations, API and frontend) runs with Docker Compose. The React frontend covers signing in, the staff ticket list, the ticket page with its comments, staff actions and history, and a client's home page and new ticket form. Every pull request is built and tested by GitHub Actions. Still to come in Sprint 3: the fix for concurrent refreshes ([#43](https://github.com/yorkael/Helpdesk/issues/43)) and deployment ([#14](https://github.com/yorkael/Helpdesk/issues/14)).
 
 ## Tech stack
 
@@ -53,7 +53,18 @@ The backend follows a layered architecture. Dependencies point inward, so busine
 │   ├── Dockerfile              # builds the app and serves it with unprivileged nginx
 │   ├── .dockerignore           # build context allow-list
 │   ├── .nvmrc                  # Node.js version used by CI
-│   └── nginx.conf              # static files, SPA fallback and /api/ proxy to the API
+│   ├── nginx.conf              # static files, SPA fallback and /api/ proxy to the API
+│   ├── index.html              # page shell, with a loading text until the script runs
+│   ├── public/                 # favicon
+│   └── src/
+│       ├── app/                # router, layout, route guards, session wiring and query client
+│       ├── dev/                # component gallery, development only
+│       ├── lib/                # API client, session manager, ticket rules and helpers
+│       ├── pages/              # the screens and their sections
+│       ├── styles/             # design tokens and base styles
+│       ├── test/               # test setup, fakes and helpers
+│       └── ui/                 # UI primitives
+├── e2e/                        # end-to-end tests with Playwright, run locally (see End-to-end tests)
 ├── docs/                       # project specification and plan
 ├── .github/workflows/ci.yml    # CI: backend and frontend checks
 ├── .env.example
@@ -197,9 +208,21 @@ Migrations are applied explicitly; the API does not migrate the database on star
 
 The migrations seed four categories: `General`, `Technical issue`, `Billing` and `Account`. Categories are listed in name order with PostgreSQL's ICU collation `und-x-icu`, so the server must be built with ICU support; the official PostgreSQL 18 image is, both as `postgres:18.6-trixie` in `docker-compose.yml` and as `postgres:18` in the tests. The list of agents is ordered by name with the same collation.
 
+### Creating accounts
+
+The app has a sign-in page but no sign-up page, so accounts are created through the API. With the full Docker stack, where the API listens on `API_PORT` (8080 by default):
+
+```bash
+curl -i -X POST http://127.0.0.1:8080/api/auth/register \
+  -H "Content-Type: application/json" \
+  -d '{"name": "Sam Client", "email": "<email>", "password": "<password>"}'
+```
+
+With `dotnet run`, use http://localhost:5038 instead. The password must have 8 to 128 characters. The API answers `201` with the new user, who is always a client; [Staff users](#staff-users) explains how to make one an agent or an admin.
+
 ### Staff users
 
-Public sign-up only creates clients, and there is no endpoint yet to create agents or admins ([#19](https://github.com/yorkael/Helpdesk/issues/19)). To try assignment, status changes or the audit history locally, register a user through the API and change its role in the database, with the `POSTGRES_USER` and `POSTGRES_DB` values from `.env`:
+Public sign-up only creates clients, and there is no endpoint yet to create agents or admins ([#19](https://github.com/yorkael/Helpdesk/issues/19)). To try assignment, status changes or the audit history locally, register a user through the API (see [Creating accounts](#creating-accounts)) and change its role in the database, with the `POSTGRES_USER` and `POSTGRES_DB` values from `.env`:
 
 ```bash
 docker compose exec db psql -U <POSTGRES_USER> -d <POSTGRES_DB> -c "UPDATE users SET role = 'Agent' WHERE email = '<email>';"
@@ -237,7 +260,7 @@ pnpm install
 pnpm dev
 ```
 
-The app runs on http://localhost:5173.
+The app runs on http://localhost:5173. The development server forwards every request under `/api` to http://localhost:5038, where `dotnet run` serves the API, so start the API first (see [Backend](#backend)). The app and the API then share one origin, as they do behind nginx in Docker, and the API needs no CORS.
 
 ```bash
 pnpm lint    # oxlint, warnings fail
@@ -284,6 +307,7 @@ Known limitations:
 - **The access token outlives Sign out.** Sign out revokes the refresh token; the access token is forgotten by the tab but stays valid until it expires, up to 15 minutes later.
 - **XSS.** A script injected into the page could read the refresh token from `localStorage`. This risk is accepted for v1. Moving the refresh token to an `httpOnly` cookie is tracked in [#44](https://github.com/yorkael/Helpdesk/issues/44), and a Content Security Policy arrives with the deployment ([#14](https://github.com/yorkael/Helpdesk/issues/14)).
 - **The forbidden page.** `/tickets` is for staff and `/tickets/new` is for clients: a user who opens the other role's page gets the forbidden page and keeps the session.
+- **No sign-up page.** The app only signs users in. Accounts are created through the API (see [Creating accounts](#creating-accounts)), and staff roles are set in the database (see [Staff users](#staff-users)).
 
 ## Ticket list
 
@@ -685,7 +709,7 @@ Known limitations, measured with Docker Desktop:
 
 - Specification, architecture and backlog: [docs/Helpdesk_Especificacion_y_Plan.pdf](docs/Helpdesk_Especificacion_y_Plan.pdf) (in Spanish)
 - Progress by sprint: [GitHub Project](https://github.com/users/yorkael/projects/1)
-- Sprint 3: containerized stack with Docker Compose (done, [#11](https://github.com/yorkael/Helpdesk/issues/11)) and its health check (done, [#34](https://github.com/yorkael/Helpdesk/issues/34)), and CI with GitHub Actions (done, [#12](https://github.com/yorkael/Helpdesk/issues/12)); the React UI ([#13](https://github.com/yorkael/Helpdesk/issues/13)) and deployment ([#14](https://github.com/yorkael/Helpdesk/issues/14)) are pending.
+- Sprint 3: containerized stack with Docker Compose (done, [#11](https://github.com/yorkael/Helpdesk/issues/11)) and its health check (done, [#34](https://github.com/yorkael/Helpdesk/issues/34)), CI with GitHub Actions (done, [#12](https://github.com/yorkael/Helpdesk/issues/12)) and the React UI (done, [#13](https://github.com/yorkael/Helpdesk/issues/13)); the fix for concurrent refreshes ([#43](https://github.com/yorkael/Helpdesk/issues/43)) and deployment ([#14](https://github.com/yorkael/Helpdesk/issues/14)) are pending.
 
 ## License
 
