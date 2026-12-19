@@ -534,11 +534,13 @@ Known limitations:
 Browser tests of the whole stack, written with [Playwright](https://playwright.dev/) in `e2e/`, which has its own `package.json` and lockfile. They run only on a developer's machine: the CI workflow does not run them. Docker must be running. From the repository root, in Windows PowerShell:
 
 ```powershell
-powershell -NoProfile -File e2e/run.ps1             # every test file
-powershell -NoProfile -File e2e/run.ps1 -Spec auth  # only the files whose name contains "auth"
+powershell -NoProfile -File e2e/run.ps1               # every test file
+powershell -NoProfile -File e2e/run.ps1 -Spec auth    # only the files whose name contains "auth"
+powershell -NoProfile -File e2e/run.ps1 -SkipRefresh  # every test file but session-refresh.spec.ts
 ```
 
 - **A throwaway stack.** Each run starts the full Docker Compose stack as its own project, `helpdesk-e2e`, with no published ports, a new database and new random secrets. The script checks the project's name before it creates or removes anything, waits up to 60 seconds for `/health` and the app, and when the run ends, pass or fail, removes the project's containers, volumes and the images it built. It also cleans up after a run that was interrupted.
+- **A second stack for the session refresh.** `session-refresh.spec.ts` runs after the first stack is removed, on a stack of its own where only the API gives out access tokens that last 1 minute (`e2e/docker-compose.e2e-refresh.yml`), so every other test keeps the usual lifetime. It waits until the API stops accepting the token, about 90 seconds after signing in, so `-SkipRefresh` leaves it out for a quicker run.
 - **The tests run in a container** on the compose network, from the official Playwright image for the same Playwright version, and reach the app and the API through nginx, as a browser does. The test sources are mounted read only. The container installs the pnpm version named in `e2e/package.json`, installs with the lockfile and type checks before running.
 - **Node.js 26.14.0.** That is the version the Playwright image comes with. The frontend is built with Node.js 24.21.0 (`frontend/.nvmrc`), in its own image; the end-to-end tests only drive a browser and call the API, so they never build the frontend with Node.js 26.
 - **Accounts and data.** Each run registers its own accounts through the API (two clients, two agents and an admin) and promotes the staff ones in the database. Each test that needs tickets makes its own through the API, with a token unique to the run in their titles, so a search or a filter finds only that test's tickets and no test relies on another test's data. No account, password or id is stored in the repository.
@@ -556,12 +558,13 @@ powershell -NoProfile -File e2e/run.ps1 -Spec auth  # only the files whose name 
 | `admin-actions.spec.ts` | An admin assigning, reassigning and closing a ticket, with each step in the history |
 | `closed-race.spec.ts` | A comment sent after someone else closed the ticket: the `409`, and its text kept below, read only |
 | `origin-guard.spec.ts` | That the browser can reach the app and no other origin |
+| `session-refresh.spec.ts` | A page opened after the access token expired, from the requests themselves: one `401`, exactly one refresh, and the same request sent again with a new token and answered `200` |
 
 Not covered:
 
 - Browsers other than Chromium, narrow screens, forced-colors mode, the keyboard order, and screen readers.
 - The network or the API failing, slow answers and retries.
-- A session refreshed after its access token expires, and the refresh token race of [#43](https://github.com/yorkael/Helpdesk/issues/43).
+- Refreshes from several tabs at once, a refresh that fails, and the refresh token race of [#43](https://github.com/yorkael/Helpdesk/issues/43).
 - The `409` and `404` races of "Manage ticket", and the "saved but not reloaded" case.
 - The moment a filter shows its previous value (see [Ticket list](#ticket-list)): the tests wait for the final value.
 

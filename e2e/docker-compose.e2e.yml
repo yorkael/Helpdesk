@@ -20,6 +20,8 @@ services:
     environment:
       E2E_RUN_ID: ${E2E_RUN_ID:?Run the end-to-end tests through e2e/run.ps1}
       E2E_PASSWORD: ${E2E_PASSWORD:?Run the end-to-end tests through e2e/run.ps1}
+      # Which test files this stack runs (see playwright.config.ts): "refresh" for the 1-minute token stack.
+      E2E_STACK: ${E2E_STACK:-main}
     volumes:
       # Read only: nothing the container does (installing, reports) can write into the repository.
       - type: bind

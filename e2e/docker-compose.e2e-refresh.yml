@@ -1,0 +1,7 @@
+# Only for session-refresh.spec.ts: run.ps1 adds this file for a second stack of its own, on top of
+# docker-compose.e2e.yml. The API gives out 1-minute access tokens, so the test sees a real one expire within the run;
+# every other test runs on the first stack, with the usual lifetime.
+services:
+  api:
+    environment:
+      Jwt__AccessTokenMinutes: "1"
