@@ -8,6 +8,7 @@ import { ApiError } from '../lib/api/ApiError'
 import type { CurrentUser } from '../lib/auth/types'
 import { assigneePath } from '../lib/tickets/paths'
 import { createFakeSession, userWithRole } from '../test/fakeSession'
+import { SLOW_RENDER_WAIT_MS, SLOW_TEST_TIMEOUT_MS } from '../test/timeouts'
 import { AssignForm, AssignToMe } from './AssignForm'
 import { ChangeFeedback } from './ChangeFeedback'
 import { useTicketChange, type ChangeOptions, type TicketChange } from './useTicketChange'
@@ -122,8 +123,10 @@ const renderTake = (setup: Omit<Setup, 'viewer'> = {}) =>
 
 const assigneeBox = () => screen.getByRole('combobox', { name: 'Assignee' })
 
-// Once the agents are in the select.
-const agentsShown = () => screen.findByRole('option', { name: AGENTS[0].name })
+// Once the agents from the API are in the select. Under load (a full mutation run) the same wait for the
+// categories in NewTicketPage.test outran findBy's 1 s default, so every test that waits here gets the
+// slow-render limits.
+const agentsShown = () => within(assigneeBox()).findByRole('option', { name: AGENTS[0].name }, { timeout: SLOW_RENDER_WAIT_MS })
 
 const optionsOf = (select: HTMLElement) => within(select).getAllByRole('option').map((option) => option.textContent)
 
@@ -147,7 +150,7 @@ describe('AssignForm', () => {
     vi.mocked(ChangeFeedback).mockClear()
   })
 
-  it('offers the active agents, starting from none of them', async () => {
+  it('offers the active agents, starting from none of them', { timeout: SLOW_TEST_TIMEOUT_MS }, async () => {
     renderAssign()
 
     await agentsShown()
@@ -166,7 +169,7 @@ describe('AssignForm', () => {
 
   // The select can only show an agent it offers, so one gone from the list (no longer active) counts as none. Each
   // case gets a form of its own: in the same form, the first case's message would still be on screen for the second.
-  it('asks for an agent before sending, with the focus on the select, also when the chosen one is no longer offered', async () => {
+  it('asks for an agent before sending, with the focus on the select, also when the chosen one is no longer offered', { timeout: SLOW_TEST_TIMEOUT_MS }, async () => {
     const empty = renderAssign()
     await agentsShown()
     await userEvent.setup().click(screen.getByRole('button', { name: 'Assign' }))
@@ -207,7 +210,7 @@ describe('AssignForm', () => {
   })
 
   // The API takes only an active agent: a 400 means the list shown is out of date.
-  it('fetches the agents again after a 400, and still reports the failure', async () => {
+  it('fetches the agents again after a 400, and still reports the failure', { timeout: SLOW_TEST_TIMEOUT_MS }, async () => {
     const refused = new ApiError(400, null)
     const { fake } = renderAssign({ queues: { agents: [AGENTS, AGENTS], changes: [refused] } })
     await agentsShown()
@@ -219,7 +222,7 @@ describe('AssignForm', () => {
     await vi.waitFor(() => expect(agentLoads(fake.request)).toBe(2))
   })
 
-  it('leaves the agents alone after any other failure', async () => {
+  it('leaves the agents alone after any other failure', { timeout: SLOW_TEST_TIMEOUT_MS }, async () => {
     const { fake } = renderAssign({ queues: { agents: [AGENTS], changes: [new ApiError(409, null)] } })
     await agentsShown()
     const [request] = hookArgs()
@@ -236,7 +239,7 @@ describe('AssignForm', () => {
     expect(hookArgs()[2]).toBe(changes)
   })
 
-  it('submits the chosen agent, saying who the ticket is assigned to', async () => {
+  it('submits the chosen agent, saying who the ticket is assigned to', { timeout: SLOW_TEST_TIMEOUT_MS }, async () => {
     const { change } = renderAssign()
     await agentsShown()
 
@@ -251,7 +254,7 @@ describe('AssignForm', () => {
     expect(screen.getByRole('button', { name: 'Assigning…' })).toHaveAttribute('aria-busy', 'true')
   })
 
-  it('starts again from no agent once the change is done', async () => {
+  it('starts again from no agent once the change is done', { timeout: SLOW_TEST_TIMEOUT_MS }, async () => {
     renderAssign()
     await agentsShown()
 
@@ -260,7 +263,7 @@ describe('AssignForm', () => {
     await vi.waitFor(() => expect(assigneeBox()).toHaveValue(''))
   })
 
-  it('keeps the chosen agent when the change is not done, to send it again', async () => {
+  it('keeps the chosen agent when the change is not done, to send it again', { timeout: SLOW_TEST_TIMEOUT_MS }, async () => {
     const { change } = renderAssign({ change: fakeChange({ submit: vi.fn<Submit>(async () => false) }) })
     await agentsShown()
 

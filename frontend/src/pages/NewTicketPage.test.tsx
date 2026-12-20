@@ -9,6 +9,7 @@ import { ApiError } from '../lib/api/ApiError'
 import { TICKET_PRIORITIES, TICKET_PRIORITY_LABELS } from '../lib/ticket'
 import { createTicketPath, ticketLink } from '../lib/tickets/paths'
 import { createFakeSession, userWithRole } from '../test/fakeSession'
+import { SLOW_RENDER_WAIT_MS, SLOW_TEST_TIMEOUT_MS } from '../test/timeouts'
 import { NewTicketPage } from './NewTicketPage'
 import type { Category } from './useCategories'
 
@@ -77,6 +78,10 @@ const createButton = () => screen.getByRole('button', { name: 'Create ticket' })
 
 const optionsOf = (select: HTMLElement) => within(select).getAllByRole('option').map((option) => option.textContent)
 
+// Once the categories from the API are in the select. Under load (a full mutation run) the first test of this
+// file waited more than findBy's 1 s default for them, so every test that waits here gets the slow-render limits.
+const categoryShown = (name: string) => within(categoryBox()).findByRole('option', { name }, { timeout: SLOW_RENDER_WAIT_MS })
+
 const valueOf = (control: HTMLElement) => (control as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement).value
 
 interface Filled {
@@ -91,7 +96,7 @@ async function fillIn(
   user: UserEvent,
   { title = 'Printer jam', description = 'It shows a paper jam.', category = 'Network', priority = 'High' }: Filled = {},
 ) {
-  await screen.findByRole('option', { name: category })
+  await categoryShown(category)
   await user.type(titleBox(), title)
   await user.type(descriptionBox(), description)
   await user.selectOptions(categoryBox(), category)
@@ -111,11 +116,11 @@ const refused = (...keys: string[]) =>
   new ApiError(400, { errors: Object.fromEntries(keys.map((key) => [key, ['Rejected by the API.']])) })
 
 describe('NewTicketPage', () => {
-  it('offers the categories the API sends', async () => {
+  it('offers the categories the API sends', { timeout: SLOW_TEST_TIMEOUT_MS }, async () => {
     renderForm({ categories: [CATEGORIES] })
     expect(CATEGORIES.length, 'at least two, so the order shows').toBeGreaterThanOrEqual(2)
 
-    await screen.findByRole('option', { name: 'Network' })
+    await categoryShown('Network')
 
     expect(optionsOf(categoryBox())).toEqual(['Choose a category', 'Hardware', 'Network'])
   })
@@ -141,10 +146,10 @@ describe('NewTicketPage', () => {
 
   // A select can only show a choice it offers, so a category no longer offered counts as none. Each case gets a
   // form of its own: in the same form, the first case's messages would still be on screen for the second.
-  it('asks for every field before sending, with the focus on the first, also for a category no longer offered', async () => {
+  it('asks for every field before sending, with the focus on the first, also for a category no longer offered', { timeout: SLOW_TEST_TIMEOUT_MS }, async () => {
     const user = userEvent.setup()
     const empty = renderForm({ categories: [CATEGORIES] })
-    await screen.findByRole('option', { name: 'Network' })
+    await categoryShown('Network')
     await user.click(createButton())
 
     expect(titleBox(), 'empty: asks for a title').toHaveAccessibleDescription(/Enter a title\./)
@@ -168,7 +173,7 @@ describe('NewTicketPage', () => {
     expect(categoryBox(), 'no longer offered: focus on the category').toHaveFocus()
   })
 
-  it('sends the ticket to the API as a new ticket', async () => {
+  it('sends the ticket to the API as a new ticket', { timeout: SLOW_TEST_TIMEOUT_MS }, async () => {
     const user = userEvent.setup()
     const { fake } = renderForm({ categories: [CATEGORIES], creates: [{ id: NEW_TICKET_ID }] })
 
@@ -186,7 +191,7 @@ describe('NewTicketPage', () => {
     ])
   })
 
-  it('sends the title and the description without the spaces around them', async () => {
+  it('sends the title and the description without the spaces around them', { timeout: SLOW_TEST_TIMEOUT_MS }, async () => {
     const user = userEvent.setup()
     const { fake } = renderForm({ categories: [CATEGORIES], creates: [{ id: NEW_TICKET_ID }] })
 
@@ -198,7 +203,7 @@ describe('NewTicketPage', () => {
     expect(body.description, 'description').toBe('It shows a paper jam.')
   })
 
-  it('opens the new ticket once it is created', async () => {
+  it('opens the new ticket once it is created', { timeout: SLOW_TEST_TIMEOUT_MS }, async () => {
     const user = userEvent.setup()
     const { router } = renderForm({ categories: [CATEGORIES], creates: [{ id: NEW_TICKET_ID }] })
 
@@ -208,7 +213,7 @@ describe('NewTicketPage', () => {
   })
 
   // So Back does not return to the form.
-  it('puts the new ticket in place of the form in the history', async () => {
+  it('puts the new ticket in place of the form in the history', { timeout: SLOW_TEST_TIMEOUT_MS }, async () => {
     const user = userEvent.setup()
     const { router } = renderForm({ categories: [CATEGORIES], creates: [{ id: NEW_TICKET_ID }] })
 
@@ -217,7 +222,7 @@ describe('NewTicketPage', () => {
     await vi.waitFor(() => expect(router.state.historyAction).toBe('REPLACE'))
   })
 
-  it('marks the ticket lists to be fetched again once the ticket is created', async () => {
+  it('marks the ticket lists to be fetched again once the ticket is created', { timeout: SLOW_TEST_TIMEOUT_MS }, async () => {
     const user = userEvent.setup()
     const { queryClient } = renderForm({ categories: [CATEGORIES], creates: [{ id: NEW_TICKET_ID }] })
     queryClient.setQueryData(['tickets', { page: 1 }], { items: [], page: 1, pageSize: 20, totalCount: 0 })
@@ -227,7 +232,7 @@ describe('NewTicketPage', () => {
     await vi.waitFor(() => expect(queryClient.getQueryState(['tickets', { page: 1 }])?.isInvalidated).toBe(true))
   })
 
-  it('sends one ticket however fast it is submitted twice', async () => {
+  it('sends one ticket however fast it is submitted twice', { timeout: SLOW_TEST_TIMEOUT_MS }, async () => {
     const user = userEvent.setup()
     const { fake } = renderForm({ categories: [CATEGORIES], creates: [new Promise(() => undefined)] })
     await fillIn(user)
@@ -241,7 +246,7 @@ describe('NewTicketPage', () => {
     expect(sentTickets(fake.request)).toHaveLength(1)
   })
 
-  it('shows the button busy while the ticket is sent', async () => {
+  it('shows the button busy while the ticket is sent', { timeout: SLOW_TEST_TIMEOUT_MS }, async () => {
     const user = userEvent.setup()
     renderForm({ categories: [CATEGORIES], creates: [new Promise(() => undefined)] })
 
@@ -255,7 +260,7 @@ describe('NewTicketPage', () => {
     { field: 'the description', key: 'description', label: 'Description', message: 'Describe the problem in up to 4000 characters.' },
     { field: 'the category', key: 'categoryId', label: 'Category', message: 'That category is no longer available. Choose another.' },
     { field: 'the priority', key: 'priority', label: 'Priority', message: 'Choose a priority.' },
-  ])('says why the API refused $field', async ({ key, label, message }) => {
+  ])('says why the API refused $field', { timeout: SLOW_TEST_TIMEOUT_MS }, async ({ key, label, message }) => {
     const user = userEvent.setup()
     renderForm({ categories: [CATEGORIES, CATEGORIES], creates: [refused(key)] })
 
@@ -264,7 +269,7 @@ describe('NewTicketPage', () => {
     await vi.waitFor(() => expect(screen.getByLabelText(label)).toHaveAccessibleDescription(expect.stringContaining(message)))
   })
 
-  it('moves the focus to the first field the API refused', async () => {
+  it('moves the focus to the first field the API refused', { timeout: SLOW_TEST_TIMEOUT_MS }, async () => {
     const user = userEvent.setup()
     renderForm({ categories: [CATEGORIES], creates: [refused('priority', 'description')] })
 
@@ -273,7 +278,7 @@ describe('NewTicketPage', () => {
     await vi.waitFor(() => expect(descriptionBox()).toHaveFocus())
   })
 
-  it('loads the categories again after the API refused one, without it', async () => {
+  it('loads the categories again after the API refused one, without it', { timeout: SLOW_TEST_TIMEOUT_MS }, async () => {
     const user = userEvent.setup()
     renderForm({ categories: [CATEGORIES, [HARDWARE]], creates: [refused('categoryId')] })
 
@@ -282,7 +287,7 @@ describe('NewTicketPage', () => {
     await vi.waitFor(() => expect(optionsOf(categoryBox())).toEqual(['Choose a category', 'Hardware']))
   })
 
-  it('asks to check the ticket after a 400 it cannot place on a field', async () => {
+  it('asks to check the ticket after a 400 it cannot place on a field', { timeout: SLOW_TEST_TIMEOUT_MS }, async () => {
     const user = userEvent.setup()
     renderForm({ categories: [CATEGORIES], creates: [refused('$.priority')] })
 
@@ -291,7 +296,7 @@ describe('NewTicketPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Check the ticket and try again.')
   })
 
-  it('says a 403 means the user cannot create tickets', async () => {
+  it('says a 403 means the user cannot create tickets', { timeout: SLOW_TEST_TIMEOUT_MS }, async () => {
     const user = userEvent.setup()
     renderForm({ categories: [CATEGORIES], creates: [new ApiError(403, null)] })
 
@@ -300,7 +305,7 @@ describe('NewTicketPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent("You can't create tickets.")
   })
 
-  it('offers to try again after a network failure or a server error', async () => {
+  it('offers to try again after a network failure or a server error', { timeout: SLOW_TEST_TIMEOUT_MS }, async () => {
     const user = userEvent.setup()
     const sendAndRead = async (failure: Error) => {
       renderForm({ categories: [CATEGORIES], creates: [failure] })
@@ -316,7 +321,7 @@ describe('NewTicketPage', () => {
     })
   })
 
-  it('keeps what was written after a failure', async () => {
+  it('keeps what was written after a failure', { timeout: SLOW_TEST_TIMEOUT_MS }, async () => {
     const user = userEvent.setup()
     renderForm({ categories: [CATEGORIES], creates: [new ApiError(500, null)] })
 
@@ -337,12 +342,12 @@ describe('NewTicketPage', () => {
     await vi.waitFor(() => expect(categoryBox()).toHaveAccessibleDescription("Couldn't load the categories."))
   })
 
-  it('loads the categories again on request', async () => {
+  it('loads the categories again on request', { timeout: SLOW_TEST_TIMEOUT_MS }, async () => {
     const user = userEvent.setup()
     renderForm({ categories: [new ApiError(500, null), CATEGORIES] })
 
     await user.click(await screen.findByRole('button', { name: 'Retry' }))
 
-    expect(await screen.findByRole('option', { name: 'Network' })).toBeInTheDocument()
+    expect(await categoryShown('Network')).toBeInTheDocument()
   })
 })
