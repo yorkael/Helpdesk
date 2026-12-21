@@ -66,7 +66,7 @@ The backend follows a layered architecture. Dependencies point inward, so busine
 │       └── ui/                 # UI primitives
 ├── e2e/                        # end-to-end tests with Playwright, run locally (see End-to-end tests)
 ├── docs/                       # project specification and plan
-├── .github/workflows/ci.yml    # CI: backend and frontend checks
+├── .github/workflows/ci.yml    # CI: backend, frontend and full stack checks
 ├── .env.example
 ├── docker-compose.yml          # PostgreSQL, migrations, API and frontend
 ├── dotnet-tools.json           # local .NET tools (dotnet-ef)
@@ -594,20 +594,22 @@ Not covered:
 
 ## Continuous integration
 
-The [CI workflow](.github/workflows/ci.yml) runs on every pull request to `main` and every push to `main`, and can also be started by hand from the Actions tab. It has two jobs, which run in parallel on `ubuntu-24.04`:
+The [CI workflow](.github/workflows/ci.yml) runs on every pull request to `main` and every push to `main`, and can also be started by hand from the Actions tab. It has three jobs, which run in parallel on `ubuntu-24.04`:
 
 | Job | Steps |
 |---|---|
 | `backend` | `dotnet restore`, `dotnet build` in Release, `dotnet test` (including the Testcontainers tests, on the runner's Docker) |
 | `frontend` | `pnpm install --frozen-lockfile`, `pnpm lint`, `pnpm test` (Vitest), `pnpm build` |
+| `stack` | `docker compose up --build --wait` with new random secrets, then checks of the API and the web server, then `docker compose down --volumes` |
 
-`backend` and `frontend` are required status checks in the ruleset that protects `main`, so a pull request cannot be merged until both pass. **Do not rename these jobs:** the ruleset matches checks by name, and after a rename every pull request waits for a check that never reports. A rename has to change the ruleset at the same time.
+`backend` and `frontend` are required status checks in the ruleset that protects `main`, so a pull request cannot be merged until both pass. **Do not rename these jobs:** the ruleset matches checks by name, and after a rename every pull request waits for a check that never reports. A rename has to change the ruleset at the same time. `stack` is not a required check, so a failure there does not block a merge.
 
+- **The `stack` job** writes an env file with a new database password and JWT signing key, both masked in the log, to the runner's temporary folder. It builds and starts the whole Docker Compose stack and waits until `db`, `api` and `web` are healthy or running and `migrate` has exited with 0. Then it checks that the API's `/health` answers `Healthy`, that the web server answers both `/` and a deep link, `/tickets/x`, with the app's page (retrying while nginx starts), and that the `web` container does not run as root. If a step fails, it prints the stack's logs; it always removes the stack and its volumes at the end. It does not run the [end-to-end tests](#end-to-end-tests).
 - **Versions** come from the repository, not from the workflow: the .NET SDK from `global.json`, Node.js from `frontend/.nvmrc` and pnpm from the `packageManager` field in `frontend/package.json`. `frontend/.nvmrc` and `frontend/Dockerfile` both name the Node.js version, so update them together.
-- **No secrets:** the workflow only has read access to the repository, and the API tests generate their own signing key. Third-party actions are pinned to a commit SHA.
+- **No secrets:** the workflow only has read access to the repository. The API tests generate their own signing key, and the `stack` job its own database password and signing key. Third-party actions are pinned to a commit SHA.
 - **Test results:** when the `backend` job fails, its TRX test results are uploaded as the `test-results` artifact of the run and kept for 7 days.
 
-To reproduce the jobs locally, from the repository root (Docker must be running for the backend tests):
+To reproduce the `backend` and `frontend` jobs locally, from the repository root (Docker must be running for the backend tests):
 
 ```bash
 dotnet restore backend/Helpdesk.sln
