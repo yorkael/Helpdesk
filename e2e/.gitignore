@@ -1,0 +1,6 @@
+# The tests write their reports and traces outside the repository (see run.ps1); these only guard against a run
+# started some other way.
+node_modules/
+test-results/
+playwright-report/
+blob-report/

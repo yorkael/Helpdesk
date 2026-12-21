@@ -1,0 +1,33 @@
+# End-to-end tests. Used only by e2e/run.ps1, as the throwaway project helpdesk-e2e, on top of docker-compose.yml.
+# No service publishes a port: the tests run in the e2e service, on the compose network, so this stack never
+# collides with another one on the host. Paths are relative to the repository root (the first compose file).
+services:
+  db:
+    ports: !reset []
+  api:
+    ports: !reset []
+  web:
+    ports: !reset []
+
+  e2e:
+    image: mcr.microsoft.com/playwright:v1.65.2-noble
+    # Only started by "docker compose run", never by "up".
+    profiles: [e2e]
+    user: pwuser
+    init: true
+    # Chromium keeps its shared memory in /dev/shm; Docker's default of 64 MB can crash it.
+    shm_size: 1gb
+    environment:
+      E2E_RUN_ID: ${E2E_RUN_ID:?Run the end-to-end tests through e2e/run.ps1}
+      E2E_PASSWORD: ${E2E_PASSWORD:?Run the end-to-end tests through e2e/run.ps1}
+      # Which test files this stack runs (see playwright.config.ts): "refresh" for the 1-minute token stack.
+      E2E_STACK: ${E2E_STACK:-main}
+    volumes:
+      # Read only: nothing the container does (installing, reports) can write into the repository.
+      - type: bind
+        source: ./e2e
+        target: /src
+        read_only: true
+      - type: bind
+        source: ${E2E_OUT:?Run the end-to-end tests through e2e/run.ps1}
+        target: /out
