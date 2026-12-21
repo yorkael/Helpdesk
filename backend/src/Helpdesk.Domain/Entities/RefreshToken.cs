@@ -39,6 +39,17 @@ public class RefreshToken
 
     public bool IsActive(DateTimeOffset now) => RevokedAt is null && now < ExpiresAt;
 
+    /// <summary>
+    /// Whether this token was rotated less than <paramref name="gracePeriod"/> ago and has not expired, so a client
+    /// that lost the response carrying its successor may still present it. A token revoked by logout or by reuse
+    /// detection has no replacement and never qualifies.
+    /// </summary>
+    public bool WasRotatedWithin(TimeSpan gracePeriod, DateTimeOffset now) =>
+        ReplacedByTokenId is not null &&
+        RevokedAt is { } revokedAt &&
+        now < revokedAt + gracePeriod &&
+        now < ExpiresAt;
+
     public void Revoke(DateTimeOffset now, Guid? replacedByTokenId = null)
     {
         if (RevokedAt is not null)

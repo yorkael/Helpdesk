@@ -165,6 +165,47 @@ public class RepositoryTests(PostgreSqlFixture fixture)
     }
 
     [Fact]
+    public async Task Refresh_token_is_found_by_id()
+    {
+        var connectionString = await fixture.CreateMigratedDatabaseAsync();
+        var user = await SaveUserAsync(connectionString, "ana@example.com");
+        var token = await SaveRefreshTokenAsync(connectionString, user.Id, "hash-1", UtcNow.AddDays(7));
+
+        var refreshTokens = Services(connectionString).GetRequiredService<IRefreshTokenRepository>();
+
+        Assert.Equal("hash-1", (await refreshTokens.GetByIdAsync(token.Id, CancellationToken.None))?.TokenHash);
+        Assert.Null(await refreshTokens.GetByIdAsync(Guid.CreateVersion7(), CancellationToken.None));
+    }
+
+    // Two retries replacing the same unused successor: the replacement is inserted in the same save that revokes the
+    // successor, so the losing save stores neither.
+    [Fact]
+    public async Task Concurrent_replacement_of_the_same_successor_keeps_only_the_first_replacement()
+    {
+        var connectionString = await fixture.CreateMigratedDatabaseAsync();
+        var user = await SaveUserAsync(connectionString, "ana@example.com");
+        var successor = await SaveRefreshTokenAsync(connectionString, user.Id, "successor", UtcNow.AddDays(7));
+
+        var first = Services(connectionString);
+        var second = Services(connectionString);
+        var firstCopy = await first.GetRequiredService<IRefreshTokenRepository>().GetByIdAsync(successor.Id, CancellationToken.None);
+        var secondCopy = await second.GetRequiredService<IRefreshTokenRepository>().GetByIdAsync(successor.Id, CancellationToken.None);
+
+        firstCopy!.Revoke(UtcNow);
+        first.GetRequiredService<IRefreshTokenRepository>().Add(new RefreshToken(user.Id, "first", UtcNow, UtcNow.AddDays(7)));
+        await first.GetRequiredService<IUnitOfWork>().SaveChangesAsync(CancellationToken.None);
+
+        secondCopy!.Revoke(UtcNow);
+        second.GetRequiredService<IRefreshTokenRepository>().Add(new RefreshToken(user.Id, "second", UtcNow, UtcNow.AddDays(7)));
+        await Assert.ThrowsAsync<ConcurrencyConflictException>(() =>
+            second.GetRequiredService<IUnitOfWork>().SaveChangesAsync(CancellationToken.None));
+
+        var stored = Services(connectionString).GetRequiredService<IRefreshTokenRepository>();
+        Assert.NotNull(await stored.GetByHashAsync("first", CancellationToken.None));
+        Assert.Null(await stored.GetByHashAsync("second", CancellationToken.None));
+    }
+
+    [Fact]
     public async Task Active_tokens_exclude_revoked_expired_and_other_users_tokens()
     {
         var connectionString = await fixture.CreateMigratedDatabaseAsync();

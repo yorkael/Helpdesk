@@ -80,6 +80,50 @@ public class RefreshTokenTests
     }
 
     [Fact]
+    public void Rotated_token_is_within_the_grace_period_only_until_it_ends()
+    {
+        var gracePeriod = TimeSpan.FromSeconds(120);
+        var token = new RefreshToken(Guid.NewGuid(), "hash", UtcNow, ExpiresAt);
+        var rotatedAt = UtcNow.AddMinutes(5);
+
+        token.Revoke(rotatedAt, Guid.CreateVersion7());
+
+        Assert.True(token.WasRotatedWithin(gracePeriod, rotatedAt));
+        Assert.True(token.WasRotatedWithin(gracePeriod, rotatedAt + gracePeriod - TimeSpan.FromTicks(1)));
+        Assert.False(token.WasRotatedWithin(gracePeriod, rotatedAt + gracePeriod));
+    }
+
+    [Fact]
+    public void Token_revoked_without_replacement_is_never_within_the_grace_period()
+    {
+        var token = new RefreshToken(Guid.NewGuid(), "hash", UtcNow, ExpiresAt);
+
+        token.Revoke(UtcNow);
+
+        Assert.False(token.WasRotatedWithin(TimeSpan.FromSeconds(120), UtcNow));
+    }
+
+    [Fact]
+    public void Active_token_is_not_within_the_grace_period()
+    {
+        var token = new RefreshToken(Guid.NewGuid(), "hash", UtcNow, ExpiresAt);
+
+        Assert.False(token.WasRotatedWithin(TimeSpan.FromSeconds(120), UtcNow));
+    }
+
+    [Fact]
+    public void Rotated_token_leaves_the_grace_period_when_it_expires()
+    {
+        var gracePeriod = TimeSpan.FromSeconds(120);
+        var token = new RefreshToken(Guid.NewGuid(), "hash", UtcNow, ExpiresAt);
+
+        token.Revoke(ExpiresAt.AddSeconds(-10), Guid.CreateVersion7());
+
+        Assert.True(token.WasRotatedWithin(gracePeriod, ExpiresAt.AddTicks(-1)));
+        Assert.False(token.WasRotatedWithin(gracePeriod, ExpiresAt));
+    }
+
+    [Fact]
     public void Invalid_revocation_leaves_the_token_active()
     {
         var token = new RefreshToken(Guid.NewGuid(), "hash", UtcNow, ExpiresAt);

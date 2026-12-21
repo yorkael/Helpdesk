@@ -17,7 +17,31 @@ public class JwtOptionsTests
         Assert.Equal("helpdesk-tests-client", options.Audience);
         Assert.Equal(TimeSpan.FromMinutes(15), options.AccessTokenLifetime);
         Assert.Equal(TimeSpan.FromDays(7), options.RefreshTokenLifetime);
+        Assert.Equal(TimeSpan.FromSeconds(120), options.RefreshTokenReuseGracePeriod);
         Assert.Equal(Convert.FromBase64String(TestConfiguration.SigningKey), options.SigningKey.Key);
+    }
+
+    [Theory]
+    [InlineData("1", 1)]
+    [InlineData("300", 300)]
+    public void Reuse_grace_period_accepts_the_ends_of_its_range(string configured, int expectedSeconds)
+    {
+        var options = JwtOptions.FromConfiguration(CreateConfiguration(("Jwt:RefreshTokenReuseGraceSeconds", configured)));
+
+        Assert.Equal(TimeSpan.FromSeconds(expectedSeconds), options.RefreshTokenReuseGracePeriod);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("0")]
+    [InlineData("301")]
+    [InlineData("two minutes")]
+    public void Reuse_grace_period_outside_its_range_is_rejected(string? configured)
+    {
+        var exception = Assert.Throws<InvalidOperationException>(() =>
+            JwtOptions.FromConfiguration(CreateConfiguration(("Jwt:RefreshTokenReuseGraceSeconds", configured))));
+
+        Assert.Contains("'Jwt:RefreshTokenReuseGraceSeconds' must be an integer from 1 to 300", exception.Message);
     }
 
     [Theory]

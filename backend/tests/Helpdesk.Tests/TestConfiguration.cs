@@ -19,7 +19,8 @@ internal static class TestConfiguration
         ["Jwt:Audience"] = "helpdesk-tests-client",
         ["Jwt:SigningKey"] = SigningKey,
         ["Jwt:AccessTokenMinutes"] = "15",
-        ["Jwt:RefreshTokenDays"] = "7"
+        ["Jwt:RefreshTokenDays"] = "7",
+        ["Jwt:RefreshTokenReuseGraceSeconds"] = "120"
     };
 
     public static IConfiguration CreateConfiguration(IDictionary<string, string?> settings) =>

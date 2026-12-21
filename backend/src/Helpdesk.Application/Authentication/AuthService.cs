@@ -16,6 +16,7 @@ public sealed class AuthService(
     IValidator<RegisterRequest> registerValidator,
     IValidator<LoginRequest> loginValidator,
     IValidator<RefreshTokenRequest> refreshTokenValidator,
+    RefreshTokenReusePolicy reusePolicy,
     TimeProvider timeProvider)
 {
     public async Task<UserResponse> RegisterAsync(RegisterRequest request, CancellationToken cancellationToken)
@@ -77,6 +78,11 @@ public sealed class AuthService(
 
         if (storedToken.RevokedAt is not null)
         {
+            if (await GetUnusedSuccessorAsync(storedToken, now, cancellationToken) is { } successor)
+            {
+                return await ReplaceUnusedSuccessorAsync(successor, now, cancellationToken);
+            }
+
             // A rotated token was presented again: it may have been stolen, so end every session of the user.
             await RevokeAllActiveTokensAsync(storedToken.UserId, now, cancellationToken);
             throw new InvalidRefreshTokenException();
@@ -87,26 +93,10 @@ public sealed class AuthService(
             throw new InvalidRefreshTokenException();
         }
 
-        var user = await users.GetByIdAsync(storedToken.UserId, cancellationToken);
-        if (user is null || !user.IsActive)
-        {
-            throw new InvalidRefreshTokenException();
-        }
-
+        var user = await GetActiveUserAsync(storedToken.UserId, cancellationToken);
         var replacement = refreshTokenIssuer.Issue(user.Id, now);
         storedToken.Revoke(now, replacement.Entity.Id);
-        refreshTokens.Add(replacement.Entity);
-
-        try
-        {
-            await unitOfWork.SaveChangesAsync(cancellationToken);
-        }
-        catch (ConcurrencyConflictException)
-        {
-            // Another request rotated this token first. Rejecting is enough; it is not treated as reuse,
-            // because two tabs refreshing at once is a legitimate race.
-            throw new InvalidRefreshTokenException();
-        }
+        await SaveReplacementAsync(replacement, cancellationToken);
 
         return CreateTokensResponse(user, replacement, now);
     }
@@ -133,6 +123,62 @@ public sealed class AuthService(
         catch (ConcurrencyConflictException)
         {
             // Revoked or rotated concurrently; either way it can no longer be used.
+        }
+    }
+
+    /// <summary>
+    /// The successor of a token rotated within the grace period, if nobody has used it yet. A client that lost the
+    /// rotation's response still holds the rotated token and may present it again.
+    /// </summary>
+    private async Task<RefreshToken?> GetUnusedSuccessorAsync(
+        RefreshToken rotatedToken,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        if (!rotatedToken.WasRotatedWithin(reusePolicy.GracePeriod, now))
+        {
+            return null;
+        }
+
+        var successor = await refreshTokens.GetByIdAsync(rotatedToken.ReplacedByTokenId!.Value, cancellationToken);
+        return successor is not null && successor.IsActive(now) ? successor : null;
+    }
+
+    // The unused successor is replaced instead of returned: only its hash is stored. It is revoked without a
+    // replacement, so in the audit trail it looks like a logout, and presenting it later counts as reuse. The
+    // rotated token keeps pointing at it, so a second retry finds it revoked and is reuse too.
+    private async Task<AuthTokensResponse> ReplaceUnusedSuccessorAsync(
+        RefreshToken successor,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        var user = await GetActiveUserAsync(successor.UserId, cancellationToken);
+        var replacement = refreshTokenIssuer.Issue(user.Id, now);
+        successor.Revoke(now);
+        await SaveReplacementAsync(replacement, cancellationToken);
+
+        return CreateTokensResponse(user, replacement, now);
+    }
+
+    private async Task<User> GetActiveUserAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        var user = await users.GetByIdAsync(userId, cancellationToken);
+        return user is { IsActive: true } ? user : throw new InvalidRefreshTokenException();
+    }
+
+    private async Task SaveReplacementAsync(IssuedRefreshToken replacement, CancellationToken cancellationToken)
+    {
+        refreshTokens.Add(replacement.Entity);
+
+        try
+        {
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+        }
+        catch (ConcurrencyConflictException)
+        {
+            // Another request changed the token being replaced first. Rejecting is enough; it is not treated as
+            // reuse, because two tabs refreshing at once is a legitimate race.
+            throw new InvalidRefreshTokenException();
         }
     }
 

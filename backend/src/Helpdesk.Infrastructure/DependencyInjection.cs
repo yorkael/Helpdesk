@@ -1,4 +1,5 @@
 using Helpdesk.Application.Abstractions;
+using Helpdesk.Application.Authentication;
 using Helpdesk.Infrastructure.Authentication;
 using Helpdesk.Infrastructure.Persistence;
 using Helpdesk.Infrastructure.Persistence.Repositories;
@@ -44,6 +45,7 @@ public static class DependencyInjection
         services.AddScoped<IUnitOfWork, UnitOfWork>();
 
         services.AddSingleton(jwtOptions);
+        services.AddSingleton(new RefreshTokenReusePolicy(jwtOptions.RefreshTokenReuseGracePeriod));
         services.AddSingleton<IAccessTokenIssuer, JwtAccessTokenIssuer>();
         services.AddSingleton<IRefreshTokenIssuer, RefreshTokenIssuer>();
 

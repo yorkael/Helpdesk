@@ -24,7 +24,8 @@ export interface SessionManager extends SessionPort {
   restore(): Promise<void>
   /**
    * Starts the restore over, only on the user's request. If the failed attempt timed out after the server had
-   * already rotated the token, this presents a used token and the API revokes every session of the user.
+   * already rotated the token, this presents a used token: the API accepts it once within a short grace period,
+   * and after it revokes every session of the user.
    */
   retryRestore(): Promise<void>
   login(credentials: Credentials): Promise<void>
@@ -71,8 +72,9 @@ export function createSessionManager({
     return tokens
   }
 
-  // The API revokes every session of the user when it sees a refresh token twice, so the token is read and
-  // replaced only while holding the lock that every tab shares. Resolves with null when the session is over.
+  // The API revokes every session of the user when it sees a used refresh token again, except for one retry within
+  // its grace period, so the token is read and replaced only while holding the lock that every tab shares. Resolves
+  // with null when the session is over.
   async function rotateInsideLock(): Promise<SessionTokens | null> {
     const stored = storage.get()
     if (stored === null || !isWellFormed(stored)) {
