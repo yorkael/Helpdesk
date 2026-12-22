@@ -9,6 +9,9 @@ internal sealed class RefreshTokenRepository(HelpdeskDbContext context) : IRefre
     public Task<RefreshToken?> GetByHashAsync(string tokenHash, CancellationToken cancellationToken) =>
         context.RefreshTokens.SingleOrDefaultAsync(token => token.TokenHash == tokenHash, cancellationToken);
 
+    public Task<RefreshToken?> GetByIdAsync(Guid id, CancellationToken cancellationToken) =>
+        context.RefreshTokens.SingleOrDefaultAsync(token => token.Id == id, cancellationToken);
+
     // Same rule as RefreshToken.IsActive, written as a query so PostgreSQL does the filtering.
     public async Task<IReadOnlyList<RefreshToken>> GetActiveByUserAsync(
         Guid userId,

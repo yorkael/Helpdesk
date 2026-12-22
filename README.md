@@ -292,15 +292,28 @@ How the frontend keeps a user signed in with the tokens described in [Authentica
 
 Known limitations:
 
-- **Presenting a refresh token twice revokes every session of the user.** The API treats a rotated token presented again as stolen. Two refreshes with the same token count as reuse too, unless they arrive at almost the same instant ([#43](https://github.com/yorkael/Helpdesk/issues/43)). Measured against the API in an isolated compose project, 30 attempts per delay between the two requests:
+- **Presenting a used refresh token revokes every session of the user.** The API treats a rotated token presented again as stolen, with one exception for a lost answer: for 120 seconds after a rotation (`Jwt:RefreshTokenReuseGraceSeconds`, from 1 to 300), while the new token has not been used, the old one is accepted once more ([#43](https://github.com/yorkael/Helpdesk/issues/43)). The API stores only token hashes, so it cannot send the same new token again: it revokes it, without a replacement, and issues another. In the audit trail, that revoked token looks like a logout. The trade-off: within the window, whoever holds the old token can take the session once, and reuse detection fires only when the holder of the revoked token next refreshes, up to 15 minutes later. Presenting the old token after the window, after the new one was used, or a second time still revokes every session.
+
+  Before the fix, measured against the API in an isolated compose project, 30 attempts per delay between two requests with the same token:
 
   | Delay between requests | Loser gets 401, winner keeps its session | All sessions revoked |
   |---|---|---|
   | 0 ms | 26 of 30 | 4 of 30 |
   | 5, 20 and 100 ms | 0 of 30 | 30 of 30 |
 
-  The single-flight and the lock exist to avoid this. Without Web Locks (older browsers, pages not served from a secure context), the fallback serializes refreshes only within a tab, so two tabs can still trigger it.
-- **A lost or late answer.** If the server rotated the token but its answer never arrived, or the 15-second timeout fired after the server had already answered, the saved token is already used. Pressing Retry presents it again and revokes every session of the user.
+  After the fix, measured over HTTP against one API instance in an isolated compose project, 30 attempts per delay, each with a new user signed in twice (the second session stands for another device). The gap is the time between the two sends as the client measured it; the table before the fix gives only the intended delays.
+
+  | Delay between requests | Gap measured | 200 + 401 | 200 + 200 | Other session revoked |
+  |---|---|---|---|---|
+  | 0 ms | 0.04 to 3.48 ms | 30 of 30 | 0 of 30 | 0 of 30 |
+  | 5 ms | 5.00 to 5.57 ms | 1 of 30 | 29 of 30 | 0 of 30 |
+  | 20 ms | 20.00 to 20.48 ms | 0 of 30 | 30 of 30 | 0 of 30 |
+  | 100 ms | 100.00 to 100.36 ms | 0 of 30 | 30 of 30 | 0 of 30 |
+
+  In every attempt exactly one of the refresh tokens returned stayed active: with `200 + 200`, the token of one of the two answers was revoked by the time both had arrived. A retry 67 seconds after a rotation whose answer was thrown away got a `200` and left the other session active; a retry 125 seconds after got a `401` and revoked every session of the user (one attempt each). Not measured: several API instances behind a load balancer, and a real browser with network throttling.
+
+  The single-flight and the lock still keep the tabs from presenting a token twice. Without Web Locks (older browsers, pages not served from a secure context), the fallback serializes refreshes only within a tab, so two tabs can send the same token: the second gets a `401` or a new token, which revokes the first tab's. If the revoked token is the last one saved, the next refresh presents it and revokes every session of the user.
+- **A lost or late answer.** If the server rotated the token but its answer never arrived, or the 15-second timeout fired after the server had already answered, the saved token is already used. Pressing Retry within 120 seconds of the rotation presents it again and keeps the session. Later, or if the answer to that retry is lost too, Retry revokes every session of the user.
 - **One session per browser.** All tabs share one saved token: signing in as another user in one tab switches the other tabs to that user at their next refresh.
 - **Signing in over an existing session** does not sign the previous one out on the server: its refresh token stays valid until it expires, up to 7 days later.
 - **The user on screen comes from the access token.** `/me` answers with the token's claims, not with the database, so a change of role or name shows up only after the next refresh, up to 15 minutes later.
@@ -335,7 +348,7 @@ Verified by hand against the full stack in an isolated compose project, with acc
 Known limitations:
 
 - **Clients have no ticket list.** `/tickets` gives a client the forbidden page. Their home page lists their 20 most recent tickets (see [Your tickets](#your-tickets)); an older one can be opened only by its direct address, and clients have no filters or search.
-- **A lost refresh answer signs the user out everywhere.** With 15 seconds of network throttling, a refresh reached the API and rotated the token, but the browser gave up at its 15-second timeout and kept the old token. The next attempt presented it, and the API revoked every session of the user, including two unrelated ones ([#43](https://github.com/yorkael/Helpdesk/issues/43); see [Session handling](#session-handling)).
+- **A lost refresh answer used to sign the user out everywhere.** With 15 seconds of network throttling, a refresh reached the API and rotated the token, but the browser gave up at its 15-second timeout and kept the old token. The next attempt presented it 67 seconds after the rotation, and the API revoked every session of the user, including two unrelated ones. Since [#43](https://github.com/yorkael/Helpdesk/issues/43), the API accepts that retry within 120 seconds of the rotation; later it still revokes every session (see [Session handling](#session-handling)). The browser case was not repeated after the fix.
 - **A filter shows its previous value for a moment.** Right after a filter changes, its control can show the previous value for 1 to 3 animation frames before the new one; the address already holds the new value, and the final value was right every time. Measured in headless Chromium with a temporary diagnostic that is not part of the repository, 20 changes per row, in the second of two runs (the first showed the same pattern, with up to 103 ms for the select on the slowed-down CPU):
 
   | Control | CPU | Changes that showed the previous value | Longest |
@@ -635,7 +648,7 @@ docker run --rm -v "$(pwd):/repo" -w /repo rhysd/actionlint:1.7.12
 |---|---|---|---|
 | `POST` | `/api/auth/register` | anonymous | `201` with the new user; public sign-up always creates a `Client` |
 | `POST` | `/api/auth/login` | anonymous | `200` with an access token and a refresh token |
-| `POST` | `/api/auth/refresh` | anonymous | `200` with a new token pair; the refresh token used is revoked |
+| `POST` | `/api/auth/refresh` | anonymous | `200` with a new token pair; the refresh token used is revoked. A token rotated less than 120 seconds earlier is accepted once more while its successor is unused (see [Authentication](#authentication)) |
 | `POST` | `/api/auth/logout` | anonymous | `204`, also for unknown or already revoked tokens |
 | `GET` | `/api/auth/me` | authenticated | `200` with the caller as described by the access token |
 | `POST` | `/api/tickets` | `ClientOnly` | `201` with the new ticket, created as `Open` |
@@ -673,7 +686,7 @@ docker run --rm -v "$(pwd):/repo" -w /repo rhysd/actionlint:1.7.12
 
 - **Passwords** are hashed with PBKDF2-HMAC-SHA512, 210,000 iterations and a random salt (ASP.NET Core Identity's `PasswordHasher`). Older hashes are upgraded on the next successful login.
 - **Access tokens** are JWTs signed with HS256 that expire after 15 minutes. They carry `sub`, `email`, `name`, `role` and `jti`.
-- **Refresh tokens** are 256-bit random values that expire after 7 days. Only their SHA-256 hash is stored. Each refresh rotates the token; presenting an already rotated token revokes every active session of that user.
+- **Refresh tokens** are 256-bit random values that expire after 7 days. Only their SHA-256 hash is stored. Each refresh rotates the token; presenting an already rotated token revokes every active session of that user. The exception covers a client that lost the answer: for 120 seconds after a rotation (`Jwt:RefreshTokenReuseGraceSeconds`, from 1 to 300), while the new token is unused, the old one is accepted once more. The API revokes the unused token without a replacement, so in the audit trail it looks like a logout, and issues a new one (see [Session handling](#session-handling)).
 - **Authorization** uses the policies `AdminOnly`, `StaffOnly` (Admin and Agent) and `ClientOnly`. Endpoints require an authenticated user unless they opt out explicitly.
 - **Errors** use `application/problem+json`. Login answers the same `401` for an unknown email, a wrong password and an inactive account.
 

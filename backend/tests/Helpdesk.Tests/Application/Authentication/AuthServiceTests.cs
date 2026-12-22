@@ -9,6 +9,7 @@ namespace Helpdesk.Tests.Application.Authentication;
 public class AuthServiceTests
 {
     private const string Password = "correct horse battery";
+    private const long GracePeriodTicks = 120 * TimeSpan.TicksPerSecond;
 
     private readonly InMemoryUserRepository _users = new();
     private readonly InMemoryRefreshTokenRepository _refreshTokens = new();
@@ -30,6 +31,7 @@ public class AuthServiceTests
             new RegisterRequestValidator(),
             new LoginRequestValidator(),
             new RefreshTokenRequestValidator(),
+            new RefreshTokenReusePolicy(TimeSpan.FromTicks(GracePeriodTicks)),
             _time);
     }
 
@@ -193,22 +195,135 @@ public class AuthServiceTests
         Assert.Single(_refreshTokens.Tokens);
     }
 
+    // Still within the grace period: what makes it reuse is that the successor was already used.
     [Fact]
-    public async Task Reusing_a_rotated_token_revokes_every_session_of_the_user()
+    public async Task Reusing_a_rotated_token_whose_successor_was_used_revokes_every_session_of_the_user()
     {
         SeedUser("ana@example.com");
-        var firstSession = await _authService.LoginAsync(new LoginRequest("ana@example.com", Password), CancellationToken.None);
-        var secondSession = await _authService.LoginAsync(new LoginRequest("ana@example.com", Password), CancellationToken.None);
-        var rotated = await _authService.RefreshAsync(new RefreshTokenRequest(firstSession.RefreshToken), CancellationToken.None);
+        var firstSession = await LoginAsync();
+        var secondSession = await LoginAsync();
+        var rotated = await RefreshAsync(firstSession.RefreshToken);
+        var rotatedAgain = await RefreshAsync(rotated.RefreshToken);
 
-        await Assert.ThrowsAsync<InvalidRefreshTokenException>(() =>
-            _authService.RefreshAsync(new RefreshTokenRequest(firstSession.RefreshToken), CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidRefreshTokenException>(() => RefreshAsync(firstSession.RefreshToken));
 
         Assert.All(_refreshTokens.Tokens, token => Assert.NotNull(token.RevokedAt));
-        await Assert.ThrowsAsync<InvalidRefreshTokenException>(() =>
-            _authService.RefreshAsync(new RefreshTokenRequest(rotated.RefreshToken), CancellationToken.None));
-        await Assert.ThrowsAsync<InvalidRefreshTokenException>(() =>
-            _authService.RefreshAsync(new RefreshTokenRequest(secondSession.RefreshToken), CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidRefreshTokenException>(() => RefreshAsync(rotatedAgain.RefreshToken));
+        await Assert.ThrowsAsync<InvalidRefreshTokenException>(() => RefreshAsync(secondSession.RefreshToken));
+    }
+
+    [Theory]
+    [InlineData(0L)]
+    [InlineData(GracePeriodTicks - 1)]
+    public async Task Retry_within_the_grace_period_replaces_the_unused_successor_and_keeps_other_sessions(long elapsedTicks)
+    {
+        SeedUser("ana@example.com");
+        var otherSession = await LoginAsync();
+        var login = await LoginAsync();
+        var lost = await RefreshAsync(login.RefreshToken);
+        var rotatedAt = _time.Now;
+        _time.Now += TimeSpan.FromTicks(elapsedTicks);
+
+        var retried = await RefreshAsync(login.RefreshToken);
+
+        var rotated = StoredToken(login.RefreshToken);
+        var lostSuccessor = StoredToken(lost.RefreshToken);
+        Assert.Equal(rotatedAt, rotated.RevokedAt);
+        Assert.Equal(lostSuccessor.Id, rotated.ReplacedByTokenId);
+        Assert.Equal(_time.Now, lostSuccessor.RevokedAt);
+        Assert.Null(lostSuccessor.ReplacedByTokenId);
+        Assert.True(StoredToken(retried.RefreshToken).IsActive(_time.Now));
+        Assert.True(StoredToken(otherSession.RefreshToken).IsActive(_time.Now));
+        Assert.Equal(_time.Now.AddMinutes(15), retried.AccessTokenExpiresAt);
+    }
+
+    [Theory]
+    [InlineData(GracePeriodTicks)]
+    [InlineData(GracePeriodTicks + 1)]
+    public async Task Retry_once_the_grace_period_is_over_revokes_every_session_of_the_user(long elapsedTicks)
+    {
+        SeedUser("ana@example.com");
+        await LoginAsync();
+        var login = await LoginAsync();
+        await RefreshAsync(login.RefreshToken);
+        _time.Now += TimeSpan.FromTicks(elapsedTicks);
+
+        await Assert.ThrowsAsync<InvalidRefreshTokenException>(() => RefreshAsync(login.RefreshToken));
+
+        Assert.All(_refreshTokens.Tokens, token => Assert.NotNull(token.RevokedAt));
+    }
+
+    [Fact]
+    public async Task Second_retry_within_the_grace_period_revokes_every_session_of_the_user()
+    {
+        SeedUser("ana@example.com");
+        await LoginAsync();
+        var login = await LoginAsync();
+        await RefreshAsync(login.RefreshToken);
+        var retried = await RefreshAsync(login.RefreshToken);
+
+        await Assert.ThrowsAsync<InvalidRefreshTokenException>(() => RefreshAsync(login.RefreshToken));
+
+        Assert.All(_refreshTokens.Tokens, token => Assert.NotNull(token.RevokedAt));
+        await Assert.ThrowsAsync<InvalidRefreshTokenException>(() => RefreshAsync(retried.RefreshToken));
+    }
+
+    // Whoever held the rotated token took the session; the holder of the replaced successor still sets off reuse
+    // detection.
+    [Fact]
+    public async Task Presenting_the_successor_replaced_by_a_retry_revokes_every_session_of_the_user()
+    {
+        SeedUser("ana@example.com");
+        await LoginAsync();
+        var login = await LoginAsync();
+        var lost = await RefreshAsync(login.RefreshToken);
+        await RefreshAsync(login.RefreshToken);
+
+        await Assert.ThrowsAsync<InvalidRefreshTokenException>(() => RefreshAsync(lost.RefreshToken));
+
+        Assert.All(_refreshTokens.Tokens, token => Assert.NotNull(token.RevokedAt));
+    }
+
+    [Fact]
+    public async Task Presenting_a_logged_out_token_within_the_grace_period_revokes_every_session_of_the_user()
+    {
+        SeedUser("ana@example.com");
+        var otherSession = await LoginAsync();
+        var login = await LoginAsync();
+        await _authService.LogoutAsync(new RefreshTokenRequest(login.RefreshToken), CancellationToken.None);
+
+        await Assert.ThrowsAsync<InvalidRefreshTokenException>(() => RefreshAsync(login.RefreshToken));
+
+        Assert.NotNull(StoredToken(otherSession.RefreshToken).RevokedAt);
+    }
+
+    [Fact]
+    public async Task Retry_within_the_grace_period_of_an_inactive_user_is_rejected_without_replacing_the_successor()
+    {
+        var user = SeedUser("ana@example.com");
+        var login = await LoginAsync();
+        var lost = await RefreshAsync(login.RefreshToken);
+        TestUsers.Deactivate(user);
+
+        await Assert.ThrowsAsync<InvalidRefreshTokenException>(() => RefreshAsync(login.RefreshToken));
+
+        Assert.Null(StoredToken(lost.RefreshToken).RevokedAt);
+        Assert.Equal(2, _refreshTokens.Tokens.Count);
+    }
+
+    [Fact]
+    public async Task Retry_losing_a_concurrent_change_to_the_successor_is_rejected_without_revoking_other_sessions()
+    {
+        SeedUser("ana@example.com");
+        var otherSession = await LoginAsync();
+        var login = await LoginAsync();
+        await RefreshAsync(login.RefreshToken);
+        _unitOfWork.ExceptionOnNextSave = new ConcurrencyConflictException(new Exception());
+
+        await Assert.ThrowsAsync<InvalidRefreshTokenException>(() => RefreshAsync(login.RefreshToken));
+
+        Assert.Null(StoredToken(otherSession.RefreshToken).RevokedAt);
+        Assert.Null(_unitOfWork.ExceptionOnNextSave);
     }
 
     [Fact]
@@ -272,16 +387,25 @@ public class AuthServiceTests
     public async Task Reusing_a_rotated_token_is_rejected_even_when_revoking_every_session_conflicts()
     {
         SeedUser("ana@example.com");
-        var login = await _authService.LoginAsync(new LoginRequest("ana@example.com", Password), CancellationToken.None);
-        await _authService.RefreshAsync(new RefreshTokenRequest(login.RefreshToken), CancellationToken.None);
+        var login = await LoginAsync();
+        var rotated = await RefreshAsync(login.RefreshToken);
+        await RefreshAsync(rotated.RefreshToken);
         _unitOfWork.ExceptionOnNextSave = new ConcurrencyConflictException(new Exception());
 
-        var exception = await Assert.ThrowsAsync<InvalidRefreshTokenException>(() =>
-            _authService.RefreshAsync(new RefreshTokenRequest(login.RefreshToken), CancellationToken.None));
+        var exception = await Assert.ThrowsAsync<InvalidRefreshTokenException>(() => RefreshAsync(login.RefreshToken));
 
         Assert.Equal("The refresh token is invalid or expired.", exception.Message);
         Assert.Null(_unitOfWork.ExceptionOnNextSave);
     }
+
+    private Task<AuthTokensResponse> LoginAsync() =>
+        _authService.LoginAsync(new LoginRequest("ana@example.com", Password), CancellationToken.None);
+
+    private Task<AuthTokensResponse> RefreshAsync(string refreshToken) =>
+        _authService.RefreshAsync(new RefreshTokenRequest(refreshToken), CancellationToken.None);
+
+    private RefreshToken StoredToken(string refreshToken) =>
+        _refreshTokens.Tokens.Single(token => token.TokenHash == _refreshTokenIssuer.Hash(refreshToken));
 
     private User SeedUser(string email)
     {

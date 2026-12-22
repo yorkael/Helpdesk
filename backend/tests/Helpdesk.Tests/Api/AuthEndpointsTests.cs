@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -9,17 +10,19 @@ using Helpdesk.Application.Authentication;
 using Helpdesk.Domain.Entities;
 using Helpdesk.Domain.Enums;
 using Helpdesk.Infrastructure.Authentication;
+using Helpdesk.Tests.Application;
 using Helpdesk.Tests.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
+using Xunit.Abstractions;
 using static Helpdesk.Tests.Api.ProblemAssertions;
 
 namespace Helpdesk.Tests.Api;
 
 [Collection(PostgreSqlCollection.Name)]
-public class AuthEndpointsTests(PostgreSqlFixture fixture) : IAsyncLifetime
+public class AuthEndpointsTests(PostgreSqlFixture fixture, ITestOutputHelper output) : IAsyncLifetime
 {
     private const string Password = "correct horse battery";
 
@@ -57,19 +60,129 @@ public class AuthEndpointsTests(PostgreSqlFixture fixture) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Refresh_rotates_the_tokens_and_reusing_the_old_one_ends_the_session()
+    public async Task Refresh_rotates_the_tokens_and_reusing_a_used_one_ends_the_session()
     {
         await RegisterAsync("Ana Ruiz", "ana@example.com", Password);
         var login = await LoginAsync("ana@example.com", Password);
 
-        var refreshResponse = await RefreshAsync(login.RefreshToken);
-        Assert.Equal(HttpStatusCode.OK, refreshResponse.StatusCode);
-        var refreshed = (await refreshResponse.Content.ReadFromJsonAsync<AuthTokensResponse>())!;
+        var refreshed = await ReadTokensAsync(await RefreshAsync(login.RefreshToken));
         Assert.NotEqual(login.RefreshToken, refreshed.RefreshToken);
         Assert.Equal(HttpStatusCode.OK, (await GetMeAsync(refreshed.AccessToken)).StatusCode);
+        var refreshedAgain = await ReadTokensAsync(await RefreshAsync(refreshed.RefreshToken));
 
         await AssertProblemAsync(await RefreshAsync(login.RefreshToken), HttpStatusCode.Unauthorized);
-        await AssertProblemAsync(await RefreshAsync(refreshed.RefreshToken), HttpStatusCode.Unauthorized);
+        await AssertProblemAsync(await RefreshAsync(refreshedAgain.RefreshToken), HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task Retry_after_a_lost_refresh_response_keeps_this_session_and_the_others()
+    {
+        await RegisterAsync("Ana Ruiz", "ana@example.com", Password);
+        var otherSession = await LoginAsync("ana@example.com", Password);
+        var login = await LoginAsync("ana@example.com", Password);
+        await RefreshAsync(login.RefreshToken);
+
+        var retried = await ReadTokensAsync(await RefreshAsync(login.RefreshToken));
+
+        Assert.Equal(HttpStatusCode.OK, (await GetMeAsync(retried.AccessToken)).StatusCode);
+        await ReadTokensAsync(await RefreshAsync(retried.RefreshToken));
+        await ReadTokensAsync(await RefreshAsync(otherSession.RefreshToken));
+    }
+
+    // A clock of whole seconds, so the rotation time read back from PostgreSQL, which keeps microseconds, compares
+    // exactly (#26). 120 seconds is the grace period in TestConfiguration.
+    [Theory]
+    [InlineData(119, true)]
+    [InlineData(120, false)]
+    public async Task Retry_is_accepted_only_within_the_grace_period(int secondsAfterRotation, bool accepted)
+    {
+        var time = new FixedTimeProvider(DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+        await using var factory = new HelpdeskApiFactory(
+            _connectionString,
+            configureServices: services => services.AddSingleton<TimeProvider>(time));
+        using var client = factory.CreateClient();
+        await RegisterAsync("Ana Ruiz", "ana@example.com", Password, client);
+        var otherSession = await LoginAsync("ana@example.com", Password, client);
+        var login = await LoginAsync("ana@example.com", Password, client);
+        await ReadTokensAsync(await RefreshAsync(login.RefreshToken, client));
+        time.Now = time.Now.AddSeconds(secondsAfterRotation);
+
+        var retry = await RefreshAsync(login.RefreshToken, client);
+        var otherSessionRefresh = await RefreshAsync(otherSession.RefreshToken, client);
+
+        if (accepted)
+        {
+            await ReadTokensAsync(retry);
+            await ReadTokensAsync(otherSessionRefresh);
+        }
+        else
+        {
+            await AssertProblemAsync(retry, HttpStatusCode.Unauthorized);
+            await AssertProblemAsync(otherSessionRefresh, HttpStatusCode.Unauthorized);
+        }
+    }
+
+    // Measured in #43 before the grace period: from 5 ms apart, the second request revoked every session. Each pair
+    // now ends in one of two ways: the second loses the race to the database (401), or it arrives after the rotation
+    // and replaces the unused successor (200). Either way exactly one successor stays active and no session of the
+    // user is revoked, including those of the earlier attempts. The delays are spun, not slept, and the measured gap
+    // between the two sends is written to the test output.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(5)]
+    [InlineData(20)]
+    [InlineData(100)]
+    public async Task Two_refreshes_with_the_same_token_never_revoke_the_users_sessions(int delayMilliseconds)
+    {
+        const int Attempts = 10;
+        var delay = TimeSpan.FromMilliseconds(delayMilliseconds);
+        var issuer = _factory.Services.GetRequiredService<IRefreshTokenIssuer>();
+        var otherSessionHashes = new List<string>();
+        var outcomes = new List<string>();
+        await RegisterAsync("Ana Ruiz", "ana@example.com", Password);
+
+        for (var attempt = 1; attempt <= Attempts; attempt++)
+        {
+            otherSessionHashes.Add(issuer.Hash((await LoginAsync("ana@example.com", Password)).RefreshToken));
+            var login = await LoginAsync("ana@example.com", Password);
+
+            var firstSentAt = Stopwatch.GetTimestamp();
+            var first = RefreshAsync(login.RefreshToken);
+            while (Stopwatch.GetElapsedTime(firstSentAt) < delay)
+            {
+                Thread.SpinWait(20);
+            }
+
+            var gap = Stopwatch.GetElapsedTime(firstSentAt);
+            var second = RefreshAsync(login.RefreshToken);
+            var responses = await Task.WhenAll(first, second);
+
+            Assert.All(responses, response =>
+                Assert.Contains(response.StatusCode, new[] { HttpStatusCode.OK, HttpStatusCode.Unauthorized }));
+            var issuedHashes = new List<string>();
+            foreach (var response in responses.Where(response => response.StatusCode == HttpStatusCode.OK))
+            {
+                issuedHashes.Add(issuer.Hash((await ReadTokensAsync(response)).RefreshToken));
+            }
+
+            await using var context = PostgreSqlFixture.CreateContext(_connectionString);
+            var activeHashes = await context.RefreshTokens
+                .Where(token => token.RevokedAt == null)
+                .Select(token => token.TokenHash)
+                .ToListAsync();
+            Assert.Single(issuedHashes, activeHashes.Contains);
+            Assert.All(otherSessionHashes, hash => Assert.Contains(hash, activeHashes));
+            Assert.Equal(2 * attempt, activeHashes.Count);
+
+            var outcome = string.Join(" + ", responses.Select(response => (int)response.StatusCode).Order());
+            outcomes.Add(outcome);
+            output.WriteLine($"{delayMilliseconds} ms, attempt {attempt}: gap {gap.TotalMilliseconds:F2} ms, {outcome}");
+        }
+
+        foreach (var group in outcomes.GroupBy(outcome => outcome))
+        {
+            output.WriteLine($"{delayMilliseconds} ms: {group.Key} in {group.Count()} of {Attempts}");
+        }
     }
 
     [Fact]
@@ -285,21 +398,23 @@ public class AuthEndpointsTests(PostgreSqlFixture fixture) : IAsyncLifetime
         await AssertProblemAsync(await GetMeAsync(expired), HttpStatusCode.Unauthorized);
     }
 
-    private Task<HttpResponseMessage> RegisterAsync(string name, string email, string password) =>
-        _client.PostAsJsonAsync("/api/auth/register", new RegisterRequest(name, email, password));
+    private Task<HttpResponseMessage> RegisterAsync(string name, string email, string password, HttpClient? client = null) =>
+        (client ?? _client).PostAsJsonAsync("/api/auth/register", new RegisterRequest(name, email, password));
 
-    private Task<HttpResponseMessage> PostLoginAsync(string email, string password) =>
-        _client.PostAsJsonAsync("/api/auth/login", new LoginRequest(email, password));
+    private Task<HttpResponseMessage> PostLoginAsync(string email, string password, HttpClient? client = null) =>
+        (client ?? _client).PostAsJsonAsync("/api/auth/login", new LoginRequest(email, password));
 
-    private async Task<AuthTokensResponse> LoginAsync(string email, string password)
+    private async Task<AuthTokensResponse> LoginAsync(string email, string password, HttpClient? client = null) =>
+        await ReadTokensAsync(await PostLoginAsync(email, password, client));
+
+    private Task<HttpResponseMessage> RefreshAsync(string refreshToken, HttpClient? client = null) =>
+        (client ?? _client).PostAsJsonAsync("/api/auth/refresh", new RefreshTokenRequest(refreshToken));
+
+    private static async Task<AuthTokensResponse> ReadTokensAsync(HttpResponseMessage response)
     {
-        var response = await PostLoginAsync(email, password);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         return (await response.Content.ReadFromJsonAsync<AuthTokensResponse>())!;
     }
-
-    private Task<HttpResponseMessage> RefreshAsync(string refreshToken) =>
-        _client.PostAsJsonAsync("/api/auth/refresh", new RefreshTokenRequest(refreshToken));
 
     private Task<HttpResponseMessage> GetMeAsync(string accessToken)
     {

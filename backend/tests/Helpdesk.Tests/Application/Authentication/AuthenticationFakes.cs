@@ -51,6 +51,9 @@ internal sealed class InMemoryRefreshTokenRepository : IRefreshTokenRepository
     public Task<RefreshToken?> GetByHashAsync(string tokenHash, CancellationToken cancellationToken) =>
         Task.FromResult(Tokens.SingleOrDefault(token => token.TokenHash == tokenHash));
 
+    public Task<RefreshToken?> GetByIdAsync(Guid id, CancellationToken cancellationToken) =>
+        Task.FromResult(Tokens.SingleOrDefault(token => token.Id == id));
+
     public Task<IReadOnlyList<RefreshToken>> GetActiveByUserAsync(Guid userId, DateTimeOffset now, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<RefreshToken>>(
             Tokens.Where(token => token.UserId == userId && token.IsActive(now)).ToList());

@@ -11,18 +11,25 @@ public sealed class JwtOptions
     // RFC 7518 section 3.2: an HS256 key must be at least as long as the hash output (256 bits).
     private const int MinimumSigningKeyBytes = 32;
 
+    // Within the grace period, whoever holds a rotated token can take the session once, so it stays short: long
+    // enough for the client's 15-second timeout plus a manual retry, never more than five minutes.
+    private const int MinimumReuseGraceSeconds = 1;
+    private const int MaximumReuseGraceSeconds = 300;
+
     private JwtOptions(
         string issuer,
         string audience,
         SymmetricSecurityKey signingKey,
         TimeSpan accessTokenLifetime,
-        TimeSpan refreshTokenLifetime)
+        TimeSpan refreshTokenLifetime,
+        TimeSpan refreshTokenReuseGracePeriod)
     {
         Issuer = issuer;
         Audience = audience;
         SigningKey = signingKey;
         AccessTokenLifetime = accessTokenLifetime;
         RefreshTokenLifetime = refreshTokenLifetime;
+        RefreshTokenReuseGracePeriod = refreshTokenReuseGracePeriod;
     }
 
     public string Issuer { get; }
@@ -34,6 +41,8 @@ public sealed class JwtOptions
     public TimeSpan AccessTokenLifetime { get; }
 
     public TimeSpan RefreshTokenLifetime { get; }
+
+    public TimeSpan RefreshTokenReuseGracePeriod { get; }
 
     /// <exception cref="InvalidOperationException">A setting is missing or invalid; the message never includes the key.</exception>
     public static JwtOptions FromConfiguration(IConfiguration configuration)
@@ -56,6 +65,12 @@ public sealed class JwtOptions
         var signingKey = ReadSigningKey(section["SigningKey"], errors);
         var accessTokenMinutes = ReadPositiveInteger(section, "AccessTokenMinutes", errors);
         var refreshTokenDays = ReadPositiveInteger(section, "RefreshTokenDays", errors);
+        var reuseGraceSeconds = ReadIntegerInRange(
+            section,
+            "RefreshTokenReuseGraceSeconds",
+            MinimumReuseGraceSeconds,
+            MaximumReuseGraceSeconds,
+            errors);
 
         if (errors.Count > 0)
         {
@@ -67,7 +82,8 @@ public sealed class JwtOptions
             audience!,
             new SymmetricSecurityKey(signingKey),
             TimeSpan.FromMinutes(accessTokenMinutes),
-            TimeSpan.FromDays(refreshTokenDays));
+            TimeSpan.FromDays(refreshTokenDays),
+            TimeSpan.FromSeconds(reuseGraceSeconds));
     }
 
     private static byte[] ReadSigningKey(string? value, List<string> errors)
@@ -106,6 +122,22 @@ public sealed class JwtOptions
         }
 
         errors.Add($"'{SectionName}:{key}' must be a positive integer.");
+        return 0;
+    }
+
+    private static int ReadIntegerInRange(
+        IConfigurationSection section,
+        string key,
+        int minimum,
+        int maximum,
+        List<string> errors)
+    {
+        if (int.TryParse(section[key], out var value) && value >= minimum && value <= maximum)
+        {
+            return value;
+        }
+
+        errors.Add($"'{SectionName}:{key}' must be an integer from {minimum} to {maximum}.");
         return 0;
     }
 }
