@@ -230,6 +230,29 @@ docker compose exec db psql -U <POSTGRES_USER> -d <POSTGRES_DB> -c "UPDATE users
 
 The command works the same whether you started only the database or the full stack. Use `Admin` instead of `Agent` for an admin. Log in again after the change: the role travels in the access token, so tokens issued before it keep the old role.
 
+### Demo data
+
+The `seed-demo` command fills a database with the demo's accounts (Alex Admin, Sam Agent and Sam Client, plus two more that cannot sign in) and 13 tickets with assignments, status changes, comments, internal notes and history. It runs the API's own services, so the data follows the same rules as real use, and it exits without starting the web server.
+
+> **Warning:** it first deletes every ticket, comment, history entry, session and non-demo user of the database it points to. Use it only on a database you can lose.
+
+```bash
+Demo__AllowReset=true Demo__Password='<password>' dotnet run --project backend/src/Helpdesk.Api -- seed-demo
+```
+
+Or in PowerShell:
+
+```powershell
+$env:Demo__AllowReset = "true"
+$env:Demo__Password = "<password>"
+dotnet run --project backend/src/Helpdesk.Api -- seed-demo
+```
+
+- It refuses to run, with exit code `1` and before contacting the database, unless `Demo__AllowReset` is `true` and `Demo__Password` has 8 to 128 characters. The demo password is never logged.
+- Categories are kept, and so are the ids of the demo accounts while their name, role and active state are unchanged. An altered demo account is created again.
+- Everything runs in one transaction that locks the tables against writes (reads go on) and waits at most 30 seconds for the lock. Exit code `0` means the data was reset, `2` that it failed and nothing was changed.
+- Every session ends, so signed-in users are signed out at their next refresh.
+
 ### Backend
 
 From the repository root:

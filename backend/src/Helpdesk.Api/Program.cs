@@ -1,13 +1,23 @@
 using Helpdesk.Api.Authentication;
+using Helpdesk.Api.Demo;
 using Helpdesk.Api.Errors;
 using Helpdesk.Application;
 using Helpdesk.Infrastructure;
+
+// "seed-demo" resets the demo data and exits before the web server starts (see DemoSeedCommand).
+var seedDemo = args is [DemoSeedCommand.Name];
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddJwtAuthentication();
+
+if (seedDemo)
+{
+    builder.Services.AddDemoSeeder();
+    builder.Services.AddDemoDataStore();
+}
 
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<ProblemDetailsExceptionHandler>();
@@ -21,6 +31,15 @@ builder.Services.AddControllers(options => options.SuppressImplicitRequiredAttri
 builder.Services.AddOpenApi();
 
 var app = builder.Build();
+
+// Build only creates the services: Kestrel starts in app.Run(), which this path never reaches.
+if (seedDemo)
+{
+    var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(DemoSeedCommand));
+    Environment.ExitCode = await DemoSeedCommand.RunAsync(
+        app.Services, app.Configuration, logger, DemoSeedCommand.LockTimeout, CancellationToken.None);
+    return;
+}
 
 app.UseExceptionHandler();
 // Gives a problem+json body to empty error responses, such as the 401 and 403 from authentication.
