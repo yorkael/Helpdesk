@@ -1,5 +1,6 @@
 # Build context: the repository root, filtered by backend/Dockerfile.dockerignore.
 #   docker build -f backend/Dockerfile --target runtime -t helpdesk-api .
+# Without --target, Docker builds the last stage, hosted. Keep it last: the hosting platform builds the default.
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0.401-noble AS build
 WORKDIR /src
@@ -44,3 +45,8 @@ COPY --from=build /app/publish .
 USER $APP_UID
 EXPOSE 8080
 ENTRYPOINT ["dotnet", "Helpdesk.Api.dll"]
+
+# The API image plus the migrations bundle, for a host that builds without choosing a target and runs ./efbundle as a
+# separate command before each deploy. The container still starts only the API, which never migrates on startup.
+FROM runtime AS hosted
+COPY --from=bundle /app/efbundle .

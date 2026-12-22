@@ -40,7 +40,7 @@ The backend follows a layered architecture. Dependencies point inward, so busine
 ├── backend/
 │   ├── Helpdesk.sln
 │   ├── Directory.Build.props   # shared settings: net10.0, nullable, warnings as errors
-│   ├── Dockerfile              # API image (target runtime) and migrations runner (target migrator)
+│   ├── Dockerfile              # API image (runtime), migrations runner (migrator), API plus migrations bundle (hosted, the default)
 │   ├── Dockerfile.dockerignore # build context allow-list for backend/Dockerfile
 │   ├── src/
 │   │   ├── Helpdesk.Api/
