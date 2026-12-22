@@ -301,6 +301,17 @@ Known limitations:
   | 0 ms | 26 of 30 | 4 of 30 |
   | 5, 20 and 100 ms | 0 of 30 | 30 of 30 |
 
+  After the fix, measured over HTTP against one API instance in an isolated compose project, 30 attempts per delay, each with a new user signed in twice (the second session stands for another device). The gap is the time between the two sends as the client measured it; the table before the fix gives only the intended delays.
+
+  | Delay between requests | Gap measured | 200 + 401 | 200 + 200 | Other session revoked |
+  |---|---|---|---|---|
+  | 0 ms | 0.04 to 3.48 ms | 30 of 30 | 0 of 30 | 0 of 30 |
+  | 5 ms | 5.00 to 5.57 ms | 1 of 30 | 29 of 30 | 0 of 30 |
+  | 20 ms | 20.00 to 20.48 ms | 0 of 30 | 30 of 30 | 0 of 30 |
+  | 100 ms | 100.00 to 100.36 ms | 0 of 30 | 30 of 30 | 0 of 30 |
+
+  In every attempt exactly one of the refresh tokens returned stayed active: with `200 + 200`, the token of one of the two answers was revoked by the time both had arrived. A retry 67 seconds after a rotation whose answer was thrown away got a `200` and left the other session active; a retry 125 seconds after got a `401` and revoked every session of the user (one attempt each). Not measured: several API instances behind a load balancer, and a real browser with network throttling.
+
   The single-flight and the lock still keep the tabs from presenting a token twice. Without Web Locks (older browsers, pages not served from a secure context), the fallback serializes refreshes only within a tab, so two tabs can send the same token: the second gets a `401` or a new token, which revokes the first tab's. If the revoked token is the last one saved, the next refresh presents it and revokes every session of the user.
 - **A lost or late answer.** If the server rotated the token but its answer never arrived, or the 15-second timeout fired after the server had already answered, the saved token is already used. Pressing Retry within 120 seconds of the rotation presents it again and keeps the session. Later, or if the answer to that retry is lost too, Retry revokes every session of the user.
 - **One session per browser.** All tabs share one saved token: signing in as another user in one tab switches the other tabs to that user at their next refresh.
