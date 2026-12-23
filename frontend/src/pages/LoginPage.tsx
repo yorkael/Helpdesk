@@ -2,8 +2,11 @@ import { useRef, useState, type FormEvent } from 'react'
 import { useSessionManager, useSessionState } from '../app/session/sessionContext'
 import { ApiError } from '../lib/api/ApiError'
 import type { SessionEndReason } from '../lib/auth/sessionStore'
+import { DEMO_ACCOUNTS, type DemoAccount } from '../lib/demo/demoAccounts'
+import { demoPassword } from '../lib/demo/demoPassword'
 import { Button } from '../ui/Button'
 import { Field, Input } from '../ui/Field'
+import { DemoAccountsPanel } from './DemoAccountsPanel'
 
 type FieldName = 'email' | 'password'
 type FieldErrors = Partial<Record<FieldName, string>>
@@ -88,6 +91,20 @@ export function LoginPage() {
   const [pending, setPending] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [message, setMessage] = useState<string | null>(null)
+  const formRef = useRef<HTMLFormElement>(null)
+  // A local constant, so TypeScript keeps it narrowed to a string inside the panel's callback.
+  const password = demoPassword
+
+  // Fills in the form without sending it, so signing in stays the user's choice; the focus goes to Sign in.
+  function fillInDemoAccount(account: DemoAccount, accountPassword: string) {
+    const form = formRef.current
+    if (!form) return
+    setInputValue(form, 'email', account.email)
+    setInputValue(form, 'password', accountPassword)
+    setMessage(null)
+    setFieldErrors({})
+    form.querySelector<HTMLButtonElement>('button[type="submit"]')?.focus()
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -133,7 +150,7 @@ export function LoginPage() {
           {notice}
         </p>
       )}
-      <form noValidate onSubmit={(event) => void handleSubmit(event)} className="flex flex-col gap-4">
+      <form ref={formRef} noValidate onSubmit={(event) => void handleSubmit(event)} className="flex flex-col gap-4">
         <Field label="Email" error={fieldErrors.email}>
           <Input name="email" type="email" autoComplete="username" />
         </Field>
@@ -149,6 +166,17 @@ export function LoginPage() {
           Sign in
         </Button>
       </form>
+      {password && (
+        <DemoAccountsPanel accounts={DEMO_ACCOUNTS} onUse={(account) => fillInDemoAccount(account, password)} />
+      )}
     </div>
   )
+}
+
+// The fields are not controlled by React: the form reads them with FormData when it is sent.
+function setInputValue(form: HTMLFormElement, name: string, value: string) {
+  const input = form.elements.namedItem(name)
+  if (input instanceof HTMLInputElement) {
+    input.value = value
+  }
 }

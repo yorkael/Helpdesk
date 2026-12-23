@@ -253,6 +253,11 @@ dotnet run --project backend/src/Helpdesk.Api -- seed-demo
 - Everything runs in one transaction that locks the tables against writes (reads go on) and waits at most 30 seconds for the lock. Exit code `0` means the data was reset, `2` that it failed and nothing was changed.
 - Every session ends, so signed-in users are signed out at their next refresh.
 
+**Demo accounts on the sign-in page.** A frontend built with `VITE_DEMO_PASSWORD` set shows a "Demo accounts" panel under the sign-in form, with Alex Admin, Sam Agent and Sam Client. Each "Use ..." button fills in that account's email and the demo password; it does not sign in, and it moves the focus to Sign in. The password is never shown as text, but it is part of the built JavaScript, as any value Vite inlines: it is meant to be public. A build without the variable has no panel and no password (checked by building with and without a random value and searching `dist/`). Set it without surrounding spaces, the same value as `Demo__Password`: the frontend drops surrounding spaces and the backend does not.
+
+- The accounts the panel offers live in `frontend/src/lib/demo/demoAccounts.ts`. A backend test, `DemoAccountsSyncTests`, reads that file and fails, naming the file and the email, if it differs from the accounts that take the demo password in `DemoAccounts.cs`.
+- When the browser offers to save the password after signing in with a demo account, it is the public demo password.
+
 ### Backend
 
 From the repository root:
