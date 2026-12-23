@@ -6,6 +6,11 @@ services:
     ports: !reset []
   api:
     ports: !reset []
+    environment:
+      # Only for this throwaway stack: one test creates 28 tickets as the same client within seconds, above the
+      # default burst of 20 writes per user.
+      RateLimiting__Writes__TokenLimit: "100000"
+      RateLimiting__Writes__TokensPerPeriod: "100000"
   web:
     ports: !reset []
 

@@ -669,7 +669,7 @@ docker run --rm -v "$(pwd):/repo" -w /repo rhysd/actionlint:1.7.12
 
 | Method | Route | Access | Result |
 |---|---|---|---|
-| `POST` | `/api/auth/register` | anonymous | `201` with the new user; public sign-up always creates a `Client` |
+| `POST` | `/api/auth/register` | anonymous | `201` with the new user; public sign-up always creates a `Client`. `404` when sign-up is turned off (see [Limits and caching](#limits-and-caching)) |
 | `POST` | `/api/auth/login` | anonymous | `200` with an access token and a refresh token |
 | `POST` | `/api/auth/refresh` | anonymous | `200` with a new token pair; the refresh token used is revoked. A token rotated less than 120 seconds earlier is accepted once more while its successor is unused (see [Authentication](#authentication)) |
 | `POST` | `/api/auth/logout` | anonymous | `204`, also for unknown or already revoked tokens |
@@ -705,6 +705,18 @@ docker run --rm -v "$(pwd):/repo" -w /repo rhysd/actionlint:1.7.12
 - **Audit history** records the ticket's creation, assignment and status changes with the user and time of each change. Comments are not audited.
 - **Concurrent changes** to the same ticket are detected with optimistic concurrency; the losing request answers `409`.
 
+### Limits and caching
+
+- **Write limit.** The four endpoints that change tickets (`POST /api/tickets`, `PUT /api/tickets/{id}/assignee`, `PUT /api/tickets/{id}/status` and `POST /api/tickets/{id}/comments`) are limited per signed-in user, by the `sub` of the access token, with a token bucket: a burst of 20 writes, then 10 more per minute (`RateLimiting:Writes:TokenLimit`, `TokensPerPeriod` and `ReplenishmentPeriodSeconds`, each at least 1, or the API does not start). Over the limit the API answers `429` in `application/problem+json`, with a `Retry-After` header in seconds: the time one write takes to come back, 6 seconds by default. Tokens come back gradually, one every period divided by `TokensPerPeriod`, not all at the end of each period; measured against the API, a write was accepted again about 5 seconds after the first `429`, and only one before the next `429`. Every write that reaches the limiter counts, including those that then answer `400` or `409`; a `401` or `403` is answered before the limiter and counts for nothing.
+- **Sign-up switch.** `Auth:PublicRegistrationEnabled` (default `true`) turns public sign-up off. `POST /api/auth/register` then answers `404` in `application/problem+json` whatever the body, even a malformed one, which with sign-up on answers `400`. Signing in is not affected. A value that is not a boolean, an empty one included, stops the API at startup.
+- **No caching.** Every response under `/api`, errors included, carries `Cache-Control: no-store`, so neither a browser nor a CDN in front of the API stores it. `/health` and other paths are left as they are.
+
+Known limitations:
+
+- The write limit lives in the memory of each API process: several instances would each count on their own, and a restart starts the counters again.
+- It covers only those four endpoints. Sign-up, sign-in, refresh and sign-out are anonymous and still have no limit ([#20](https://github.com/yorkael/Helpdesk/issues/20)).
+- The frontend shows its usual "Try again" message for a `429` on a write, without the waiting time from `Retry-After`.
+
 ### Authentication
 
 - **Passwords** are hashed with PBKDF2-HMAC-SHA512, 210,000 iterations and a random salt (ASP.NET Core Identity's `PasswordHasher`). Older hashes are upgraded on the next successful login.
@@ -716,7 +728,7 @@ docker run --rm -v "$(pwd):/repo" -w /repo rhysd/actionlint:1.7.12
 Known limitations:
 
 - An access token that was already issued stays valid until it expires, for up to 15 minutes, even after the user is deactivated or their role changes. Access tokens are not checked against the database on each request; the short lifetime bounds this window, and refreshing is rejected immediately for inactive users.
-- There is no rate limiting or lockout on the authentication endpoints yet ([#20](https://github.com/yorkael/Helpdesk/issues/20)).
+- There is no rate limiting or lockout on the authentication endpoints yet ([#20](https://github.com/yorkael/Helpdesk/issues/20)); only writes to tickets are limited (see [Limits and caching](#limits-and-caching)).
 - There is no endpoint to create agents or admins yet ([#19](https://github.com/yorkael/Helpdesk/issues/19)); see [Staff users](#staff-users).
 
 ### Operations

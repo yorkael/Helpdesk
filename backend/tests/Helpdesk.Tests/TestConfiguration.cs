@@ -20,7 +20,11 @@ internal static class TestConfiguration
         ["Jwt:SigningKey"] = SigningKey,
         ["Jwt:AccessTokenMinutes"] = "15",
         ["Jwt:RefreshTokenDays"] = "7",
-        ["Jwt:RefreshTokenReuseGraceSeconds"] = "120"
+        ["Jwt:RefreshTokenReuseGraceSeconds"] = "120",
+        // High enough that no test reaches the write limit unless it lowers these values itself.
+        ["RateLimiting:Writes:TokenLimit"] = "100000",
+        ["RateLimiting:Writes:TokensPerPeriod"] = "100000",
+        ["RateLimiting:Writes:ReplenishmentPeriodSeconds"] = "60"
     };
 
     public static IConfiguration CreateConfiguration(IDictionary<string, string?> settings) =>

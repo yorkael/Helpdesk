@@ -1,7 +1,9 @@
 using Helpdesk.Api.Authentication;
+using Helpdesk.Api.RateLimiting;
 using Helpdesk.Application.Tickets;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace Helpdesk.Api.Controllers;
 
@@ -12,6 +14,8 @@ public sealed class TicketsController(TicketService ticketService) : ControllerB
     /// <summary>The creator comes from the access token; assignee and status cannot be sent.</summary>
     [Authorize(Policy = AuthorizationPolicies.ClientOnly)]
     [HttpPost]
+    [EnableRateLimiting(WriteRateLimiting.PolicyName)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status429TooManyRequests)]
     [ProducesResponseType<TicketResponse>(StatusCodes.Status201Created)]
     [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
@@ -77,6 +81,8 @@ public sealed class TicketsController(TicketService ticketService) : ControllerB
     /// </remarks>
     [Authorize(Policy = AuthorizationPolicies.StaffOnly)]
     [HttpPut("{id:guid}/assignee")]
+    [EnableRateLimiting(WriteRateLimiting.PolicyName)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status429TooManyRequests)]
     [ProducesResponseType<TicketResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
@@ -98,6 +104,8 @@ public sealed class TicketsController(TicketService ticketService) : ControllerB
     /// </remarks>
     [Authorize(Policy = AuthorizationPolicies.StaffOnly)]
     [HttpPut("{id:guid}/status")]
+    [EnableRateLimiting(WriteRateLimiting.PolicyName)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status429TooManyRequests)]
     [ProducesResponseType<TicketResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
