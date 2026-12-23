@@ -46,6 +46,7 @@ Capas: `Helpdesk.Api` -> `Helpdesk.Application` -> `Helpdesk.Domain`; `Helpdesk.
 - El token `subtle` sobre `line` no cumple contraste (4.14:1): no se combinan.
 - TypeScript no comprueba los atributos JSX con guion (`aria-*`, `data-*`), así que `Omit` no los protege. La garantía es el orden de props en ejecución (los del primitivo después del spread del consumidor) más sus pruebas.
 - Formularios (desde la etapa 2 de HU-13): protección contra doble envío en el propio manejador, no solo con el botón en loading, y foco al primer campo inválido tras un envío fallido.
+- `index.html` sin atributos `style`, bloques `<style>`, scripts en línea ni manejadores `on*` (lo comprueba `src/indexHtml.test.ts`), para que la CSP no necesite `'unsafe-inline'`. El marcador "Loading Helpdesk…" usa clases (`text-sm/normal` iguala el `line-height` heredado que tenía el estilo en línea)
 - La galería `/dev/gallery` solo existe en desarrollo: la condición `import.meta.env.DEV` va en línea a nivel de módulo en `src/app/router.ts` para que el build de producción elimine el `import()`. No moverla a una función con parámetro.
 - Sesión (HU-13 etapa 2; detalle y limitaciones en la sección "Session handling" del README):
   - El access token vive solo en el closure de `src/lib/auth/sessionManager.ts`, nunca en Zustand, en estado de React ni en storage. El refresh token va en `localStorage` (`helpdesk.refreshToken`).
