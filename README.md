@@ -77,7 +77,7 @@ The backend follows a layered architecture. Dependencies point inward, so busine
 
 ### Prerequisites
 
-- [.NET SDK 10](https://dotnet.microsoft.com/download/dotnet/10.0)
+- [.NET SDK 10](https://dotnet.microsoft.com/download/dotnet/10.0); the exact minimum is in `global.json`
 - [Node.js](https://nodejs.org/) `^22.22.2 || ^24.15.0 || >=26.0.0`, the range jsdom 30 requires (Node 23 and 25 are excluded). The `engines` field in `frontend/package.json` only documents it: pnpm does not enforce it while the lockfile is up to date. CI and Docker use `frontend/.nvmrc`
 - [pnpm](https://pnpm.io/installation) (the version is pinned in `frontend/package.json`)
 - [Docker Desktop](https://www.docker.com/products/docker-desktop/) (full stack, local database and integration tests)

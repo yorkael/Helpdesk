@@ -2,7 +2,7 @@
 #   docker build -f backend/Dockerfile --target runtime -t helpdesk-api .
 # Without --target, Docker builds the last stage, hosted. Keep it last: the hosting platform builds the default.
 
-FROM mcr.microsoft.com/dotnet/sdk:10.0.401-noble AS build
+FROM mcr.microsoft.com/dotnet/sdk:10.0.405-noble AS build
 WORKDIR /src
 
 # Project files first, so the restore layer is reused until a dependency changes.
@@ -30,7 +30,7 @@ RUN ConnectionStrings__DefaultConnection="Host=unused" \
     --configuration Release --output /app/efbundle
 
 # One-shot migrations runner: docker build -f backend/Dockerfile --target migrator -t helpdesk-migrator .
-FROM mcr.microsoft.com/dotnet/aspnet:10.0.12-noble AS migrator
+FROM mcr.microsoft.com/dotnet/aspnet:10.0.16-noble AS migrator
 WORKDIR /app
 COPY --from=bundle /app/efbundle .
 # Running the bundle also starts the API host, which reads the non-secret Jwt settings from here.
@@ -38,7 +38,7 @@ COPY --from=build /src/backend/src/Helpdesk.Api/appsettings.json .
 USER $APP_UID
 ENTRYPOINT ["./efbundle"]
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0.12-noble AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:10.0.16-noble AS runtime
 WORKDIR /app
 COPY --from=build /app/publish .
 # Non-root user provided by the base image; it listens on ASPNETCORE_HTTP_PORTS (8080).

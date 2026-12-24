@@ -65,7 +65,7 @@ Capas: `Helpdesk.Api` -> `Helpdesk.Application` -> `Helpdesk.Domain`; `Helpdesk.
 - README, mensajes de commit, nombres de código y documentación del repo en inglés.
 
 ## Comandos (completar al crearlos)
-- Fijar el SDK con `global.json` (SDK 10.x).
+- Fijar el SDK con `global.json` (SDK 10.x; el mínimo exacto está en `global.json`).
 - Compilar: `dotnet build backend/Helpdesk.sln`
 - Pruebas: `dotnet test backend/Helpdesk.sln` (requiere Docker en marcha: las pruebas de persistencia y de API usan Testcontainers con `postgres:18`; la fábrica de pruebas de API inyecta su propia configuración y clave aleatoria, no usa user-secrets)
 - Pruebas unitarias (Application y Domain, sin Docker): `dotnet test backend/Helpdesk.sln --filter "FullyQualifiedName~Helpdesk.Tests.Application|FullyQualifiedName~Helpdesk.Tests.Domain"` (`ApplicationTestIsolationTests` falla si una prueba de esos namespaces usa un fixture de base de datos)
