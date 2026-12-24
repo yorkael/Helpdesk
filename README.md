@@ -40,7 +40,7 @@ The backend follows a layered architecture. Dependencies point inward, so busine
 ├── backend/
 │   ├── Helpdesk.sln
 │   ├── Directory.Build.props   # shared settings: net10.0, nullable, warnings as errors
-│   ├── Dockerfile              # API image (target runtime) and migrations runner (target migrator)
+│   ├── Dockerfile              # API image (runtime), migrations runner (migrator), API plus migrations bundle (hosted, the default)
 │   ├── Dockerfile.dockerignore # build context allow-list for backend/Dockerfile
 │   ├── src/
 │   │   ├── Helpdesk.Api/
@@ -229,6 +229,34 @@ docker compose exec db psql -U <POSTGRES_USER> -d <POSTGRES_DB> -c "UPDATE users
 ```
 
 The command works the same whether you started only the database or the full stack. Use `Admin` instead of `Agent` for an admin. Log in again after the change: the role travels in the access token, so tokens issued before it keep the old role.
+
+### Demo data
+
+The `seed-demo` command fills a database with the demo's accounts (Alex Admin, Sam Agent and Sam Client, plus two more that cannot sign in) and 13 tickets with assignments, status changes, comments, internal notes and history. It runs the API's own services, so the data follows the same rules as real use, and it exits without starting the web server.
+
+> **Warning:** it first deletes every ticket, comment, history entry, session and non-demo user of the database it points to. Use it only on a database you can lose.
+
+```bash
+Demo__AllowReset=true Demo__Password='<password>' dotnet run --project backend/src/Helpdesk.Api -- seed-demo
+```
+
+Or in PowerShell:
+
+```powershell
+$env:Demo__AllowReset = "true"
+$env:Demo__Password = "<password>"
+dotnet run --project backend/src/Helpdesk.Api -- seed-demo
+```
+
+- It refuses to run, with exit code `1` and before contacting the database, unless `Demo__AllowReset` is `true` and `Demo__Password` has 8 to 128 characters. The demo password is never logged.
+- Categories are kept, and so are the ids of the demo accounts while their name, role and active state are unchanged. An altered demo account is created again.
+- Everything runs in one transaction that locks the tables against writes (reads go on) and waits at most 30 seconds for the lock. Exit code `0` means the data was reset, `2` that it failed and nothing was changed.
+- Every session ends, so signed-in users are signed out at their next refresh.
+
+**Demo accounts on the sign-in page.** A frontend built with `VITE_DEMO_PASSWORD` set shows a "Demo accounts" panel under the sign-in form, with Alex Admin, Sam Agent and Sam Client. Each "Use ..." button fills in that account's email and the demo password; it does not sign in, and it moves the focus to Sign in. The password is never shown as text, but it is part of the built JavaScript, as any value Vite inlines: it is meant to be public. A build without the variable has no panel and no password (checked by building with and without a random value and searching `dist/`). Set it without surrounding spaces, the same value as `Demo__Password`: the frontend drops surrounding spaces and the backend does not.
+
+- The accounts the panel offers live in `frontend/src/lib/demo/demoAccounts.ts`. A backend test, `DemoAccountsSyncTests`, reads that file and fails, naming the file and the email, if it differs from the accounts that take the demo password in `DemoAccounts.cs`.
+- When the browser offers to save the password after signing in with a demo account, it is the public demo password.
 
 ### Backend
 
@@ -529,7 +557,7 @@ What applies across the pages, on top of what each section above describes.
 
 - **Page titles.** Each route names itself in the browser tab as "page - Helpdesk": "Sign in", "Home", "Tickets", "New ticket", "Ticket" and "Page not found". The ticket page's title is fixed; it does not carry the ticket's own title. The favicon is a ticket on the primary color.
 - **Focus after navigating.** When the path changes, the focus moves to the new page's `h1`, or to the main region when the page has none, so the next Tab starts on the new page. It stays where it is on the first page, when only the query changes (the ticket list's filters and pages), and when the page has already moved it to its own heading, as the ticket page does. An element that only takes the focus from a script, such as those headings, shows no focus ring.
-- **Before the app loads.** Until the script runs, the page shows "Loading Helpdesk…", styled inline, which the app's first render replaces. While a saved session is restored, the page shows nothing for the first 250 ms, then "Restoring your session…" with a skeleton.
+- **Before the app loads.** Until the script runs, the page shows "Loading Helpdesk…", styled with classes from the app's stylesheet, which the app's first render replaces. `index.html` has no style attributes, style blocks, inline scripts or inline event handlers, so a Content Security Policy needs no `'unsafe-inline'`; `src/indexHtml.test.ts` checks each of the four. Measured against the earlier inline style, in a production build with JavaScript off, at 1280x800 and 375x667: the same computed styles and box, and screenshots identical to the pixel. In development the stylesheet arrives with the script, so the text shows unstyled for a moment. While a saved session is restored, the page shows nothing for the first 250 ms, then "Restoring your session…" with a skeleton.
 - **Loading text.** The session restore and "Your tickets" show their loading text as plain text, outside any live region. The other loading states (the ticket, its comments and its history) keep their text inside a status region that appears with the text already in it. The ticket list says it is loading in its summary.
 - **Dates** are written in English (en-US), the interface's language, in the browser's time zone, whatever language the browser uses.
 - **Touch and small screens.** Below the `sm` breakpoint (640 px), the classes make buttons, inputs, selects and the home page's "New ticket" link 44 px tall instead of 40 px, and give inputs, selects and text areas 16 px text instead of 14 px, the size below which iOS Safari zooms into a focused field. The "New ticket" link was measured in the browser's developer tools: 44 px tall at 375 px wide and 40 px at 700 px. The other heights and the text sizes come from the classes; they were not measured on screen.
@@ -646,7 +674,7 @@ docker run --rm -v "$(pwd):/repo" -w /repo rhysd/actionlint:1.7.12
 
 | Method | Route | Access | Result |
 |---|---|---|---|
-| `POST` | `/api/auth/register` | anonymous | `201` with the new user; public sign-up always creates a `Client` |
+| `POST` | `/api/auth/register` | anonymous | `201` with the new user; public sign-up always creates a `Client`. `404` when sign-up is turned off (see [Limits and caching](#limits-and-caching)) |
 | `POST` | `/api/auth/login` | anonymous | `200` with an access token and a refresh token |
 | `POST` | `/api/auth/refresh` | anonymous | `200` with a new token pair; the refresh token used is revoked. A token rotated less than 120 seconds earlier is accepted once more while its successor is unused (see [Authentication](#authentication)) |
 | `POST` | `/api/auth/logout` | anonymous | `204`, also for unknown or already revoked tokens |
@@ -682,6 +710,18 @@ docker run --rm -v "$(pwd):/repo" -w /repo rhysd/actionlint:1.7.12
 - **Audit history** records the ticket's creation, assignment and status changes with the user and time of each change. Comments are not audited.
 - **Concurrent changes** to the same ticket are detected with optimistic concurrency; the losing request answers `409`.
 
+### Limits and caching
+
+- **Write limit.** The four endpoints that change tickets (`POST /api/tickets`, `PUT /api/tickets/{id}/assignee`, `PUT /api/tickets/{id}/status` and `POST /api/tickets/{id}/comments`) are limited per signed-in user, by the `sub` of the access token, with a token bucket: a burst of 20 writes, then 10 more per minute (`RateLimiting:Writes:TokenLimit`, `TokensPerPeriod` and `ReplenishmentPeriodSeconds`, each at least 1, or the API does not start). Over the limit the API answers `429` in `application/problem+json`, with a `Retry-After` header in seconds: the time one write takes to come back, 6 seconds by default. Tokens come back gradually, one every period divided by `TokensPerPeriod`, not all at the end of each period; measured against the API, a write was accepted again about 5 seconds after the first `429`, and only one before the next `429`. Every write that reaches the limiter counts, including those that then answer `400` or `409`; a `401` or `403` is answered before the limiter and counts for nothing.
+- **Sign-up switch.** `Auth:PublicRegistrationEnabled` (default `true`) turns public sign-up off. `POST /api/auth/register` then answers `404` in `application/problem+json` whatever the body, even a malformed one, which with sign-up on answers `400`. Signing in is not affected. A value that is not a boolean, an empty one included, stops the API at startup.
+- **No caching.** Every response under `/api`, errors included, carries `Cache-Control: no-store`, so neither a browser nor a CDN in front of the API stores it. `/health` and other paths are left as they are.
+
+Known limitations:
+
+- The write limit lives in the memory of each API process: several instances would each count on their own, and a restart starts the counters again.
+- It covers only those four endpoints. Sign-up, sign-in, refresh and sign-out are anonymous and still have no limit ([#20](https://github.com/yorkael/Helpdesk/issues/20)).
+- The frontend shows its usual "Try again" message for a `429` on a write, without the waiting time from `Retry-After`.
+
 ### Authentication
 
 - **Passwords** are hashed with PBKDF2-HMAC-SHA512, 210,000 iterations and a random salt (ASP.NET Core Identity's `PasswordHasher`). Older hashes are upgraded on the next successful login.
@@ -693,7 +733,7 @@ docker run --rm -v "$(pwd):/repo" -w /repo rhysd/actionlint:1.7.12
 Known limitations:
 
 - An access token that was already issued stays valid until it expires, for up to 15 minutes, even after the user is deactivated or their role changes. Access tokens are not checked against the database on each request; the short lifetime bounds this window, and refreshing is rejected immediately for inactive users.
-- There is no rate limiting or lockout on the authentication endpoints yet ([#20](https://github.com/yorkael/Helpdesk/issues/20)).
+- There is no rate limiting or lockout on the authentication endpoints yet ([#20](https://github.com/yorkael/Helpdesk/issues/20)); only writes to tickets are limited (see [Limits and caching](#limits-and-caching)).
 - There is no endpoint to create agents or admins yet ([#19](https://github.com/yorkael/Helpdesk/issues/19)); see [Staff users](#staff-users).
 
 ### Operations

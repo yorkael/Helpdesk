@@ -11,10 +11,13 @@ namespace Helpdesk.Api.Controllers;
 [Route("api/auth")]
 public sealed class AuthController(AuthService authService) : ControllerBase
 {
+    /// <summary>Answers 404, whatever the body, when <c>Auth:PublicRegistrationEnabled</c> is false.</summary>
     [AllowAnonymous]
     [HttpPost("register")]
+    [ServiceFilter<PublicRegistrationFilter>]
     [ProducesResponseType<UserResponse>(StatusCodes.Status201Created)]
     [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> Register(RegisterRequest request, CancellationToken cancellationToken)
     {

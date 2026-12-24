@@ -54,4 +54,8 @@ public static class DependencyInjection
 
         return services;
     }
+
+    /// <summary>Only for the seed-demo command; the API never calls it, so the web app cannot reset the data.</summary>
+    public static IServiceCollection AddDemoDataStore(this IServiceCollection services) =>
+        services.AddScoped<IDemoDataStore, DemoDataStore>();
 }

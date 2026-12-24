@@ -1,7 +1,9 @@
 using Helpdesk.Api.Authentication;
+using Helpdesk.Api.RateLimiting;
 using Helpdesk.Application.Tickets;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace Helpdesk.Api.Controllers;
 
@@ -20,6 +22,8 @@ public sealed class TicketCommentsController(TicketCommentService commentService
     /// ticket receives none. No Location header: there is no endpoint for a single comment.
     /// </summary>
     [HttpPost]
+    [EnableRateLimiting(WriteRateLimiting.PolicyName)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status429TooManyRequests)]
     [ProducesResponseType<CommentResponse>(StatusCodes.Status201Created)]
     [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
